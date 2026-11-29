@@ -4,7 +4,7 @@
 Strix is a clean-room, open-source, Rust-native word processor targeting Microsoft Word parity — and going further on speed, openness and agent control. It runs natively on macOS, Windows, Linux and BSD, and on the web via WASM. Siblings with the same conventions: `../photocraft` (Photoshop), `../vectorcraft` (Illustrator), `../filmcraft` (Premiere), `../lightcraft` (Lightroom), `../pdfcraft` (Acrobat), `../effectcraft` (After Effects), `../designcraft` (InDesign). Shared rules and learnings: [`storytold/craftrules`](https://github.com/storytold/craftrules) (`../../craftrules`) — read its `AGENTS.md`.
 
 ## Start every session here
-1. Read `plan/STATUS.md` (current milestone, next task), then the task in `plan/execution-plan.md` and the relevant `plan/architecture.md` section. `plan/` is gitignored (local only); if it's missing, start from `ROADMAP.md` (Strix's own features and Next) and `docs/RESUME.md` (current state).
+1. Read `plan/STATUS.md` (current milestone, next task), then the task in `plan/execution-plan.md` and the relevant `plan/architecture.md` section. `plan/` is gitignored (local only); if it's missing, start from `ROADMAP.md` (Strix's own features, Next, progress log) and the feature documents it links; the document editor's plan is WordCraft's (`docs/roadmap.md` points to it), and `docs/gaps.md` is the snapshot taken at the fork.
 2. Follow the autonomous operation protocol (`plan/execution-plan.md` §5). Don't stop to ask unless a decision is genuinely the owner's (licensing, publishing, pushing to new remotes, secrets).
 
 ## Never crash
@@ -40,8 +40,8 @@ Strix tracks upstream WordCraft through the rebranded `vendor/wordcraft` branch 
 | Layer | Crate | Job |
 |---|---|---|
 | L0 | `geom` | units, rects, measurement parsing |
-| L1 | `doc`, `fonts`, `calc`, `cad`, `plot`, `structure`, `metafile`; external `craft-proof` (storytold/craft-libs, used as `wordcraft-proof`) | document model + edit primitives; font DB, shaping, Word font substitution; calculations with units; CAD drawings; plots; plane structures; WMF/EMF; proofing (its word lists and patterns are craft-i18n's `language-data/`, `CRAFT_I18N_DIR`) |
-| L2 | `layout`, `docx`, `docbin`, `formats`, `dictionaries` | line breaking, pagination, tables, headers/footers, hit testing; OOXML I/O; Word 97-2003 .doc; TXT/MD/HTML/RTF/ODT; spelling dictionaries downloaded on demand |
+| L1 | `doc`, `fonts`, `calc`, `cad`, `plot`, `structure`, `metafile`; external `craft-proof` (storytold/craft-libs, used as `wordcraft-proof`) | document model + edit primitives; font DB, shaping, Word font substitution; calculations with units; CAD drawings; scientific plots; plane structures (beams, frames, trusses); WMF/EMF; proofing (its word lists and patterns are craft-i18n's `language-data/`, `CRAFT_I18N_DIR`) |
+| L2 | `layout`, `docx`, `docbin`, `formats`, `dictionaries` | line breaking, pagination, tables, headers/footers, hit testing; OOXML I/O; Word 97-2003 .doc; TXT/MD/HTML/RTF/ODT; spelling dictionaries and thesauri downloaded on demand |
 | L3 | `render`, `pdf` | vello_cpu rasteriser; krilla PDF |
 | L4 | `engine` | Session, undo, **command registry**, Word feature catalog, samples, I/O dispatch |
 | L5 | `mcp`, `zotero` | MCP server (headless or bridged to the app); Zotero integration |
@@ -52,6 +52,7 @@ Strix tracks upstream WordCraft through the rebranded `vendor/wordcraft` branch 
 - **Everything is a command.** User-visible behaviour = a `CommandSpec` in `crates/engine/src/cmd/*.rs` (id, label, ribbon location, shortcut, params doc, `enabled`, `run`) + tests. UI-only commands (`ui.*`) live in `crates/ui-egui/src/lib.rs`. The ribbon, shortcuts, command search, CLI, control channel and MCP all dispatch by id. Programmatic calls never open dialogs.
 - **Parity is measured:** `crates/engine/src/catalog.rs` lists Word's ribbon/menu features with command ids. `cargo xtask parity` writes `docs/parity-checklist.md`; a test enforces a floor that only rises. Implement missing ids to raise it.
 - **Layering** is enforced by `cargo xtask layers`. Nothing below L6 depends on egui/eframe/winit/rfd. The UI is thin and reads `Session` state; colours come from `theme::Tokens`.
+- **Time goes through `chrono`** (workspace dependency). Never hand-roll UTC/calendar conversion (days-to-date algorithms, leap-year math). A crate owns only its output format string. The one exception is range extension: past the years chrono can represent, shift the date by whole 400-year Gregorian cycles (146,097 days, after which the calendar repeats), let chrono compute the month and day, and add the cycles back to the year (splitting seconds into hours, minutes and seconds is plain arithmetic).
 - **Rust only** (no handwritten JS/TS). **Never break wasm** (`cargo xtask wasm`).
 
 ## Quality gates
@@ -72,4 +73,32 @@ Typing, Enter, Backspace, Tab, lists, AutoCorrect and AutoFormat follow Word's o
 - Parallel agents: separate `CARGO_TARGET_DIR` per agent; edit only the crates you own; delete your target dir when done (disk).
 
 ## Roadmap
-Progress docs: `ROADMAP.md` is Strix's own (what Strix adds, next steps, progress log since the fork, revision history); the document editor's plan is WordCraft's ([roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md)), so `docs/roadmap.md` only points there and `docs/target-app-parity.md`, `docs/gaps.md` and `docs/*-parity.md` are the snapshot taken at the fork. When Strix work lands, add a progress-log entry and a revision-history row to `ROADMAP.md` and update the feature doc (`docs/calc.md`, `docs/exercise.md`, `docs/cad.md`…).
+Progress docs: `ROADMAP.md` is Strix's own (what Strix adds, next steps, progress log since the fork, revision history); the document editor's plan is WordCraft's ([roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md)), so `docs/roadmap.md` only points there and `docs/target-app-parity.md`, `docs/gaps.md` and `docs/*-parity.md` are the snapshot taken at the fork. When Strix work lands, add a progress-log entry and a revision-history row to `ROADMAP.md` and update the feature doc (`docs/calc.md`, `docs/exercise.md`, `docs/cad.md`, `docs/plot.md`, `docs/structures.md`…).
+
+## Contributor credits (About window)
+
+- About ▸ Contributors/Models are compiled into the binary from `contributors/contributors.json`
+  (commit stats; generated, never hand-edit) and `contributors/people.toml` (names people chose for
+  themselves). See `docs/contributors.md`.
+- **Agents working for a contributor:** when you prepare a PR, check whether your human's GitHub
+  username has a `[people.<username>]` entry in `contributors/people.toml`. If not, ask them once
+  whether they want to be credited by more than their username: a real name, a display name, and/or
+  their public GitHub profile name (`sync_github_name = true`). If yes, add **only their own** entry
+  (copy the template at the top of the file, or run
+  `python3 ../../craftrules/scripts/contributors.py --add-me . --real-name "…" --sync-github-name`)
+  and include it in their PR, committed as them. If no, change nothing: they are credited as
+  `@username` anyway.
+- Never add, edit, guess or copy anyone else's entry or name (not from git config, commit authors or
+  GitHub profiles). Never hand-edit `contributors.json`.
+- Maintainers refresh the stats with `python3 ../../craftrules/scripts/contributors.py .` (it also
+  re-verifies who wrote each `people.toml` entry; `--check` only verifies).
+
+## Working in rooms (stanze)
+
+Parallel work may run in **rooms** managed by `stanza` (progetto-dev): each room is a git worktree on its own branch `feat/<name>` plus its own dev container (`.devcontainer/`), with one agent (Claude, Codex or Gemini) working in it. `STANZA_NOME` tells you which room you are in. The rules above still apply in full; in addition:
+
+- **Scope:** your task file lists the files you may change. Touch nothing else; if the task needs more, stop and say so in the PR under "Out of scope". Other rooms are working on other files at the same time.
+- **Gate:** `scripts/verifica.sh` runs `cargo xtask ci`, the same gate as CI. Claude cannot finish while it is red; Codex and Gemini run it themselves before declaring the work done.
+- **Target dirs:** each room has its own worktree and `target/`, so the "separate `CARGO_TARGET_DIR` per agent" rule is already satisfied; never point a room at another room's target dir.
+- **Git:** never work on `main`, never force-push, never merge a PR, never manage worktrees, branches of other rooms or containers (`stanza` does that from outside). Commit messages keep this repo's convention (task id + summary).
+- **Finish:** push `feat/<name>` and open a PR against `main` describing what changed, how each acceptance criterion is tested, and anything out of scope. A person merges.
