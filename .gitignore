@@ -5,7 +5,12 @@ plan/
 /corpus
 /log
 .DS_Store
-/.claude/
+# Claude Code: local files stay out; the shared room kit (progetto-dev) is versioned.
+/.claude/*
+!/.claude/settings.json
+!/.claude/agents/
+!/.claude/hooks/
+!/.claude/modelli/
 /target-*/
 /craft-fonts/
 
@@ -14,3 +19,6 @@ old_strix/
 
 # The project site, built by `cargo xtask site`.
 /_site/
+
+# Rooms (stanze): local plans, task files and logs.
+.stanze/

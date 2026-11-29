@@ -1,0 +1,37 @@
+{
+  // A "room" (stanza) = one container built from this file, one per git worktree.
+  // `stanza` (progetto-dev) adds the bind mount of the shared .git directory from outside.
+  "name": "strix-stanza",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "vscode",
+  "features": {
+    "ghcr.io/devcontainers/features/rust:1": {
+      "version": "latest",
+      "profile": "minimal",
+      "targets": "wasm32-unknown-unknown",
+      "components": "rustfmt,clippy"
+    },
+    "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  },
+  "mounts": [
+    // Agent logins shared by every room: log in once per engine.
+    "source=stanze-claude-config,target=/home/vscode/.claude,type=volume",
+    "source=stanze-codex-config,target=/home/vscode/.codex,type=volume",
+    "source=stanze-gemini-config,target=/home/vscode/.gemini,type=volume",
+    // Cargo's download cache shared by every room (each room keeps its own target/).
+    "source=stanze-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=stanze-cargo-git,target=/usr/local/cargo/git,type=volume",
+    // Build inputs CI checks out (craft-i18n), one copy per pinned commit (scripts/craft-inputs.sh).
+    "source=stanze-craft-inputs,target=/opt/craft,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    // As in CI: builds use and require the craft-i18n Language data this branch pins.
+    "CRAFT_I18N_DIR": "${containerWorkspaceFolder}/.stanze/craft-i18n",
+    "CRAFT_I18N_REQUIRED": "1"
+  },
+  // The shared cache volumes are created owned by root: hand them to the room user first.
+  "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo/registry /usr/local/cargo/git /opt/craft && npm install -g @openai/codex @google/gemini-cli && bash scripts/prepara.sh"
+}
