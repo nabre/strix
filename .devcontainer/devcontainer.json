@@ -12,8 +12,7 @@
       "components": "rustfmt,clippy"
     },
     "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
-    "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+    "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "mounts": [
     // Agent logins shared by every room: log in once per engine.
@@ -33,6 +32,7 @@
     "CRAFT_I18N_REQUIRED": "1"
   },
   // The shared cache volumes are created owned by root: hand them to the room user first.
-  // The "gemini" engine is the Antigravity CLI (agy), kept in the Gemini login volume: one copy for every room.
-  "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo/registry /usr/local/cargo/git /opt/craft && npm install -g @openai/codex && (test -x ~/.gemini/bin/agy || curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir ~/.gemini/bin) && bash scripts/prepara.sh"
+  // Claude Code, Codex and the Antigravity CLI ("gemini") are not installed here: they live in
+  // the login volumes above, as versions shared by every room and kept current by `stanza motori`.
+  "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo/registry /usr/local/cargo/git /opt/craft && bash scripts/prepara.sh"
 }
