@@ -20,11 +20,16 @@ lo giudichi. Sii severo sulla correttezza, breve sullo stile.
    5. **Prove**: provano il comportamento o solo l'implementazione?
    6. **Documentazione** aggiornata.
 3. Per ogni problema: file e riga, cosa non va, scenario concreto che lo
-   rompe, correzione suggerita. Niente osservazioni vaghe.
+   rompe, correzione suggerita. Niente osservazioni vaghe. Numera i problemi
+   (1., 2., …): lo sviluppatore li risolve uno per uno e il giro di revisione
+   successivo dice quali sono risolti.
 4. Pubblica con `gh pr review feat/$STANZA_NOME --comment --body-file <file>`.
    La prima riga del corpo è esattamente una di:
    - `VERDETTO: pronta`
    - `VERDETTO: da correggere`
+
+   Il pannello e la correzione automatica leggono questa riga: con «da
+   correggere» lo sviluppatore riceve la PR da rielaborare.
 
 ## Regole
 
