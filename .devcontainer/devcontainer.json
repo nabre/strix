@@ -33,5 +33,6 @@
     "CRAFT_I18N_REQUIRED": "1"
   },
   // The shared cache volumes are created owned by root: hand them to the room user first.
-  "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo/registry /usr/local/cargo/git /opt/craft && npm install -g @openai/codex @google/gemini-cli && bash scripts/prepara.sh"
+  // The "gemini" engine is the Antigravity CLI (agy), kept in the Gemini login volume: one copy for every room.
+  "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo/registry /usr/local/cargo/git /opt/craft && npm install -g @openai/codex && (test -x ~/.gemini/bin/agy || curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir ~/.gemini/bin) && bash scripts/prepara.sh"
 }
