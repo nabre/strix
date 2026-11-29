@@ -4,6 +4,7 @@
 - **Ramo base:** main
 - **Motore:** claude <!-- claude | codex | gemini -->
 - **Dipende da:** nessuno <!-- oppure i nomi dei compiti che devono essere già uniti -->
+- **Issue:** nessuna <!-- oppure #12: la PR la chiuderà con «Closes #12» -->
 
 ## Obiettivo
 
@@ -11,7 +12,7 @@
 
 ## Contesto
 
-<!-- Cosa c'è già, dove, e perché serve questo cambiamento. Link a issue. -->
+<!-- Cosa c'è già, dove, e perché serve questo cambiamento. -->
 
 ## Ambito
 

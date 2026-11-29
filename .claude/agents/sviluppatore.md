@@ -18,9 +18,12 @@ Lavori in autonomia: nessuno risponderà alle tue domande durante il lavoro.
 5. Lancia `scripts/verifica.sh` finché non è verde.
 6. Aggiorna la documentazione toccata dal cambiamento.
 7. Pubblica e apri la PR:
-   - `git push -u origin feat/$STANZA_NOME`
+   - `git push` (il ramo remoto è già impostato; non usare `-u` né `git config`:
+     la configurazione di git nel container è in sola lettura)
    - `gh pr create --base <ramo base del compito> --title "<tipo>: <sintesi>" --body-file <file>`
      con il corpo compilato secondo `.github/pull_request_template.md`.
+     Se il compito ha la riga `**Issue:** #N`, il corpo contiene `Closes #N`
+     (GitHub chiude la issue quando la PR viene unita).
 8. Stampa come ultima riga l'URL della PR.
 
 ## Regole
