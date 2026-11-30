@@ -54,7 +54,8 @@ pub(crate) fn add_variant(data: &mut Value) {
             }
             // Its unit too, while the variants give the datum in different units.
             let unit = json!(unit_in(item, active));
-            if let Some(units) = item["units"].as_array_mut() {
+            // `get_mut`: indexing would add `"units": null` to a datum sharing one unit.
+            if let Some(units) = item.get_mut("units").and_then(Value::as_array_mut) {
                 units.push(unit);
             }
         }
@@ -81,7 +82,7 @@ pub(crate) fn remove_variant(data: &mut Value) {
             {
                 values.remove(active);
             }
-            if let Some(units) = item["units"].as_array_mut()
+            if let Some(units) = item.get_mut("units").and_then(Value::as_array_mut)
                 && active < units.len()
             {
                 units.remove(active);
@@ -503,6 +504,11 @@ mod tests {
         remove_variant(&mut data);
         assert_eq!(data["items"][0]["units"], json!(["m", "cm"]));
         assert_eq!(unit_in(&json!({"unit": "s"}), 1), "s");
+        // A datum sharing one unit gets no `units` (`null` would be refused by exercise.setData).
+        let mut shared = json!({"items": [{"symbol": "L", "unit": "m", "values": ["4"]}], "variants": ["A"], "active": 0});
+        add_variant(&mut shared);
+        remove_variant(&mut shared);
+        assert_eq!(shared["items"][0], json!({"symbol": "L", "unit": "m", "values": ["4"]}));
         // A variant giving the datum with no unit (`0.5` for `50 %`) keeps it, empty.
         let mut data = json!({
             "items": [{"symbol": "p", "unit": "%", "units": ["%", ""], "values": ["50", "0.5"]}],
