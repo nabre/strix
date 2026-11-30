@@ -646,8 +646,8 @@ impl Mul for D {
 
 impl Div for D {
     type Output = D;
-    /// The quotient rule. Over zero, zero: a degenerate line counts as meeting what it can't
-    /// express.
+    /// The quotient rule. Over zero, zero (no panic, no NaN): the equation of a line of no length
+    /// is met in value, and [`Eq::degenerate`] reports it as not met.
     #[allow(clippy::suspicious_arithmetic_impl)]
     fn div(self, o: D) -> D {
         if o.v.abs() < f64::MIN_POSITIVE {
@@ -792,7 +792,8 @@ impl Ctx<'_> {
 
 impl Eq {
     /// Met only in a degenerate way that means nothing: a direction of a segment of (next to) no
-    /// length, an inner tangency of two circles on each other.
+    /// length, a point on (or at a distance from, or a circle tangent to) such a line, an inner
+    /// tangency of two circles on each other.
     fn degenerate(&self, x: &[f64], tol: f64) -> bool {
         let ctx = Ctx { x, vars: &[] };
         let short = |a: Pt, b: Pt| {
@@ -804,6 +805,8 @@ impl Eq {
             F::Dir { a, b, .. } => short(a, b),
             F::Turn { a, b, c, d, .. } => short(a, b) || short(c, d),
             F::Dist { p, q, k1, k2, .. } if k1 * k2 < 0.0 && short(p, q) => true,
+            // A point's distance from a line of no length: no line, no distance.
+            F::PointLine { a, b, .. } if short(a, b) => true,
             _ => self.radii.iter().any(|&r| {
                 let r = ctx.q(r).v.abs();
                 r.is_nan() || r <= tol

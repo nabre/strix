@@ -936,3 +936,24 @@ fn what_is_read_can_be_saved_and_read_back() {
     grown.constraints.extend(std::iter::repeat_n(more, 1199));
     assert!(grown.check_saved_size().is_err());
 }
+
+/// Review 19: a line of no length has no direction, so no point lies on it: a coincidence or a
+/// distance from it is reported, never taken as met, and the drawing stays as it was.
+#[test]
+fn a_line_of_no_length_carries_no_point() {
+    let json = r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [0, 0]}, {"id": "e2", "type": "point", "p": [100, 100]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1"]}, {"id": "c2", "type": "coincident", "on": ["e2", "e1"]}]}"#;
+    let mut dr = d(json);
+    let report = dr.check_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c2"], "{report:?}");
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c2"], "{report:?}");
+    assert_eq!(dr, before, "rolled back");
+    // A distance from it, the same.
+    let mut dr = d(&json.replace(r#""type": "coincident", "on": ["e2", "e1"]"#, r#""type": "distance", "on": ["e1", "e2"], "value": 0"#));
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c2"], "{report:?}");
+    assert_eq!(dr, before, "rolled back");
+}
