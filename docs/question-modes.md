@@ -131,9 +131,11 @@ rationales (`strix:rationale`) and a deterministic per-variant option permutatio
 | `exercise.addQuestion` | `"type"` (default: like the last question), `"drawing"` |
 | `exercise.questionMode` | `"type": "open" \| "choice" \| "trueFalse" \| "calc" \| "drawing"` — converts an existing quiz question's answer part in place while preserving its question paragraph, points, space settings, working equations and choice options |
 | `exercise.questionPoints` | `"points": number \| null` — sets or clears a question's points on both problems and quizzes |
-| `exercise.questions` | sets/reports `"type"`, `"points"`, `"tolerance"` (for `calc`, e.g. `"2%"` or `"0.1 cm"`, shown as an interval on the teacher copy), `"shuffleChoices"` and `"rationales"` (for `choice`), plus `"line"`, `"result"`, `"workingPos"`, `"scale"`, `"cadSelect"` |
+| `exercise.questions` | sets/reports `"type"`, `"points"`, `"tolerance"` (for `calc`, e.g. `"2%"` or `"0.1 cm"`, shown as an interval on the teacher copy), `"shuffleChoices"` and `"rationales"` (for `choice`), plus `"trueFalse"` and `"inline"` (a choice: True and False as its two options; `inline` when they are boxes on the statement's line, which never shuffle nor take notes, false when they are options on lines of their own), and `"line"`, `"result"`, `"workingPos"`, `"scale"`, `"cadSelect"` |
 
 ## Revision history
+
+- 2026-11-30: `exercise.questions` reports `inline` for a multiple choice: a true or false statement answered on its line, told from True and False written as options of their own (which shuffle and take notes).
 
 - 2026-11-17: Docs brought up to date with the code: the status line; Next keeps only what is still planned (ordering, a worked example's own numbering), the worked example, inline completion, matching and figures to complete listed as landed; Show › Solution is on the Exercise and Series tabs.
 
