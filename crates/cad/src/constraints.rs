@@ -1217,8 +1217,7 @@ impl System {
         // A constraint not met is reported as such, never also as implied by the others.
         let implied = self.implied(n, tol);
         let redundant: Vec<bool> = implied.iter().zip(&bad).map(|(i, b)| *i && !b).collect();
-        let dependent: Vec<bool> =
-            all_dependent.iter().zip(redundant.iter().zip(&bad)).map(|(a, (r, b))| a.unwrap_or(false) && !r && !b).collect();
+        let dependent: Vec<bool> = all_dependent.iter().zip(redundant.iter().zip(&bad)).map(|(a, (r, b))| a.unwrap_or(false) && !r && !b).collect();
         let ids = |flags: &[bool]| constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
         let unchecked: Vec<bool> = (0..n).map(|i| !self.checked.get(i).copied().unwrap_or(false)).collect();
         SolveReport {
