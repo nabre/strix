@@ -643,6 +643,8 @@ struct Eq {
     f: F,
     /// The unknowns it reads (at most [`N`]).
     vars: Vec<usize>,
+    /// Radii that must stay above the tolerance for it to mean anything (a tangency's).
+    radii: Vec<Q>,
 }
 
 /// An equation's gradient: its non-zero derivatives by unknown.
@@ -728,8 +730,11 @@ impl Eq {
         match self.f {
             F::Dir { a, b, .. } => short(a, b),
             F::Turn { a, b, c, d, .. } => short(a, b) || short(c, d),
-            F::Dist { p, q, k1, k2, .. } => k1 * k2 < 0.0 && short(p, q),
-            _ => false,
+            F::Dist { p, q, k1, k2, .. } if k1 * k2 < 0.0 && short(p, q) => true,
+            _ => self.radii.iter().any(|&r| {
+                let r = ctx.q(r).v.abs();
+                r.is_nan() || r <= tol
+            }),
         }
     }
 
@@ -953,19 +958,11 @@ impl Builder<'_> {
         F::PointLine { p: c, a, b, side: self.side(c, a, b), value: r }
     }
 
-    /// Two circles touching outside, or inside: whichever they are closer to now.
+    /// Two circles touching: outside for now; [`System::build`] picks outside or inside once
+    /// the tolerance is known ([`tangent_branch`]).
     fn tangent_circles(&mut self, c1: &Shape, c2: &Shape) -> F {
         let ((p, r1), (q, r2)) = (self.circle(c1), self.circle(c2));
-        let ((px, py), (qx, qy)) = (self.at(p), self.at(q));
-        let (d, a, b) = ((qx - px).hypot(qy - py), self.q_at(r1), self.q_at(r2));
-        // Circles on each other (one centre) can only touch outside.
-        let concentric = d.is_nan() || d <= 1e-9 * (1.0 + a.abs() + b.abs());
-        if concentric || (d - (a + b)).abs() <= (d - (a - b).abs()).abs() {
-            F::Dist { p, q, k1: 1.0, r1, k2: 1.0, r2 }
-        } else {
-            let s = if a >= b { 1.0 } else { -1.0 };
-            F::Dist { p, q, k1: s, r1, k2: -s, r2 }
-        }
+        F::Dist { p, q, k1: 1.0, r1, k2: 1.0, r2 }
     }
 
     /// The residuals of one constraint (its geometry checked by [`fits`]).
@@ -1069,10 +1066,26 @@ impl System {
                 b.extent = b.extent.max(v.value.abs());
             }
             for f in b.equations(&c.kind, s) {
-                eqs.push(Eq { con: *con, vars: f_vars(&f), f });
+                let radii = match (&c.kind, f) {
+                    (ConstraintKind::Tangent, F::PointLine { value, .. }) => vec![value],
+                    (ConstraintKind::Tangent, F::Dist { r1, r2, .. }) => vec![r1, r2],
+                    _ => Vec::new(),
+                };
+                eqs.push(Eq { con: *con, vars: f_vars(&f), f, radii });
             }
         }
-        System { slots: b.slots, x0: b.x0, eqs, extent: b.extent }
+        let mut sys = System { slots: b.slots, x0: b.x0, eqs, extent: b.extent };
+        // Two circles' tangency: inside or outside, decided with the tolerance that will judge it.
+        let tol = sys.tolerance();
+        for eq in &mut sys.eqs {
+            if let (Some(ConstraintKind::Tangent), F::Dist { p, q, r1, r2, .. }) = (constraints.get(eq.con).map(|c| &c.kind), eq.f) {
+                let ctx = Ctx { x: &sys.x0, vars: &[] };
+                let (dx, dy) = ctx.vec(p, q);
+                let (k1, k2) = tangent_branch(dx.v.hypot(dy.v), ctx.q(r1).v, ctx.q(r2).v, tol);
+                eq.f = F::Dist { p, q, k1, r1, k2, r2 };
+            }
+        }
+        sys
     }
 
     /// The report on the geometry `x` (iterations left at 0).
@@ -1173,6 +1186,20 @@ impl System {
             }
         }
         Outcome { converged: met(&x, &r), x, iterations, tol }
+    }
+}
+
+/// How two circles with centres `d` apart and radii `a`, `b` (magnitudes) are to touch:
+/// `(k1, k2)` of `|p − q| − (k1·a + k2·b)`. Outside or inside, whichever they are nearer now;
+/// circles whose centres are within the tolerance of each other can only touch outside (inside,
+/// they would lie on each other).
+fn tangent_branch(d: f64, a: f64, b: f64, tol: f64) -> (f64, f64) {
+    let concentric = d.is_nan() || d <= tol;
+    if concentric || (d - (a + b)).abs() <= (d - (a - b).abs()).abs() {
+        (1.0, 1.0)
+    } else {
+        let s = if a >= b { 1.0 } else { -1.0 };
+        (s, -s)
     }
 }
 

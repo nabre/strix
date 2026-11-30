@@ -647,12 +647,17 @@ fn a_negative_radius_is_the_circle_drawn() {
     }
 }
 
-/// Review 7: two circles one on the other aren't tangent: fixed, the constraint isn't met; free,
-/// they move to touch.
+/// Review 7: two circles one on the other aren't tangent: fixed, the constraint isn't met; free
+/// (the second's radius held, so it can't touch by shrinking to nothing: see
+/// `a_tangency_never_shrinks_a_radius_to_nothing`), they move apart to touch outside.
 #[test]
 fn circles_on_each_other_are_not_tangent() {
     let json = |fixed: bool| {
-        let fix = if fixed { r#", {"id": "c2", "type": "fixed", "on": ["e1", "e2"]}"# } else { r#", {"id": "c2", "type": "fixed", "on": ["e1"]}"# };
+        let fix = if fixed {
+            r#", {"id": "c2", "type": "fixed", "on": ["e1", "e2"]}"#
+        } else {
+            r#", {"id": "c2", "type": "fixed", "on": ["e1"]}, {"id": "c3", "type": "radius", "on": ["e2"], "value": 5}"#
+        };
         format!(
             r#"{{"entities": [{{"id": "e1", "type": "circle", "c": [0, 0], "r": 10}}, {{"id": "e2", "type": "circle", "c": [0, 0], "r": 10}}],
             "constraints": [{{"id": "c1", "type": "tangent", "on": ["e1", "e2"]}}{fix}]}}"#
@@ -666,9 +671,8 @@ fn circles_on_each_other_are_not_tangent() {
     let mut dr = d(&json(false));
     assert!(dr.solve_constraints().converged);
     let Kind::Circle { c, r } = &dr.entities[1].kind else { panic!() };
-    let gap = c.pt().len();
-    assert!(near(gap, 10.0 + r.value.abs(), 1e-6) || near(gap, (10.0 - r.value.abs()).abs(), 1e-6), "{c:?} {r:?}");
-    assert!(gap > 1e-3, "not one on the other: {c:?}");
+    assert!(near(r.value.abs(), 5.0, 1e-6), "{r:?}");
+    assert!(near(c.pt().len(), 15.0, 1e-6), "touching outside: {c:?}");
 }
 
 /// Review 8: when the constraints can't be met, the report describes the geometry kept, and a
