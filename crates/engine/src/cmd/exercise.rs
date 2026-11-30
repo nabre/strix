@@ -922,6 +922,7 @@ pub struct DataItem {
     pub unit: String,
     /// The unit in each variant, while the variants give the datum in different units of the
     /// same quantity (`450 cm` in A, `4.5 m` in B); empty while they all share [`DataItem::unit`].
+    /// An empty entry is a variant giving the datum with no unit (`50 %` in A, `0.5` in B).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<String>,
     /// The value in each variant, as typed (`4.5`, `2·10^3`).
@@ -935,7 +936,7 @@ pub struct DataItem {
 impl DataItem {
     /// The unit of the datum in variant `v`.
     pub fn unit_in(&self, v: usize) -> &str {
-        self.units.get(v).map(String::as_str).filter(|u| !u.is_empty()).unwrap_or(&self.unit)
+        self.units.get(v).map_or(&self.unit, String::as_str)
     }
 
     /// The definition of the datum in variant `v` (`L = 4.5 m`), empty without a symbol or value.
@@ -995,19 +996,15 @@ impl DataItem {
         Some(format!("{}: the variants give units of different quantities ({})", self.symbol, list.join(", ")))
     }
 
-    /// One unit per variant of `n` while they differ (the shared unit filling the gaps, `unit`
-    /// then variant A's); none while they are all the same.
+    /// One unit per variant of `n` while they differ (the shared unit for the variants missing
+    /// one, `unit` then variant A's; an empty unit is the variant's own, no unit); none while
+    /// they are all the same.
     fn normalize_units(&mut self, n: usize) {
         if self.units.is_empty() {
             return;
         }
         let shared = self.unit.clone();
-        self.units.resize(n, String::new());
-        for u in &mut self.units {
-            if u.trim().is_empty() {
-                u.clone_from(&shared);
-            }
-        }
+        self.units.resize(n, shared);
         if let Some(first) = self.units.first() {
             self.unit.clone_from(first);
         }

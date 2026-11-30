@@ -92,9 +92,10 @@ pub(crate) fn remove_variant(data: &mut Value) {
 }
 
 /// A datum's unit in variant `v` (`item`, from `exercise.data`): its own while the variants give
-/// it in different units of one quantity (`units`), otherwise the shared one.
+/// it in different units of one quantity (`units`, where an empty unit is no unit), otherwise the
+/// shared one.
 fn unit_in(item: &Value, v: usize) -> String {
-    let own = item["units"].get(v).and_then(Value::as_str).filter(|u| !u.is_empty());
+    let own = item["units"].get(v).and_then(Value::as_str);
     own.or_else(|| item["unit"].as_str()).unwrap_or_default().to_string()
 }
 
@@ -502,5 +503,14 @@ mod tests {
         remove_variant(&mut data);
         assert_eq!(data["items"][0]["units"], json!(["m", "cm"]));
         assert_eq!(unit_in(&json!({"unit": "s"}), 1), "s");
+        // A variant giving the datum with no unit (`0.5` for `50 %`) keeps it, empty.
+        let mut data = json!({
+            "items": [{"symbol": "p", "unit": "%", "units": ["%", ""], "values": ["50", "0.5"]}],
+            "variants": ["A", "B"],
+            "active": 1
+        });
+        assert_eq!(unit_in(&data["items"][0], 1), "");
+        add_variant(&mut data);
+        assert_eq!(data["items"][0]["units"], json!(["%", "", ""]));
     }
 }

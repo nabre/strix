@@ -175,6 +175,33 @@ fn a_reciprocal_unit_written_whole_converts_the_value() {
     assert!(info["errors"].as_array().unwrap().iter().all(Value::is_null), "{info}");
 }
 
+/// A variant may give the datum with no unit at all (`50 %` written `0.5`): its empty unit is its
+/// own, never filled with the other variants' (`0.5 %` would be a hundred times smaller).
+#[test]
+fn a_variant_keeps_a_datum_written_without_its_unit() {
+    let mut s = motion();
+    let mut data = s.run("exercise.data", &json!({"exercise": 1})).unwrap()["data"].clone();
+    data["items"].as_array_mut().unwrap().push(json!({"symbol": "p", "unit": "%", "values": ["50", "50"]}));
+    data["active"] = json!(1);
+    s.run("exercise.setData", &json!({"exercise": 1, "data": data})).unwrap();
+    let mut data = s.run("exercise.data", &json!({"exercise": 1})).unwrap()["data"].clone();
+    data["items"][2]["equation"] = json!("p = 50");
+    s.run("exercise.setData", &json!({"exercise": 1, "data": data})).unwrap();
+    let p = item(&mut s, 2);
+    assert_eq!(p["units"], json!(["%", ""]), "{p}");
+    assert_eq!(p["values"], json!(["50", "0.5"]), "{p}");
+    assert!(texts(&s).contains(&"p = 0.5".to_string()), "{:?}", texts(&s));
+    // Saved and read back, and through another round of `exercise.setData`, it stays.
+    let bytes = crate::io::save_bytes("e.xmath", &s.doc).unwrap();
+    let mut back = Session::new(crate::io::open_bytes("e.xmath", &bytes).unwrap());
+    assert_eq!(item(&mut back, 2)["units"], json!(["%", ""]));
+    let data = s.run("exercise.data", &json!({"exercise": 1})).unwrap()["data"].clone();
+    s.run("exercise.setData", &json!({"exercise": 1, "data": data})).unwrap();
+    assert_eq!(item(&mut s, 2)["units"], json!(["%", ""]));
+    s.run("exercise.variant", &json!({"exercise": 1, "active": 0})).unwrap();
+    assert!(texts(&s).contains(&"p = 50 %".to_string()), "{:?}", texts(&s));
+}
+
 /// `exercise.setData` given units of different quantities for one datum: reported.
 #[test]
 fn units_of_different_quantities_given_to_set_data_are_reported() {
@@ -240,18 +267,23 @@ fn generated_variants_keep_each_value_with_its_unit() {
     }
 }
 
-/// Data saved before units per variant read as before; hostile units never break them.
+/// Data saved before units per variant read as before; hostile units never break them: one per
+/// variant, the shared unit for a variant missing one, no control characters.
 #[test]
 fn units_per_variant_are_sanitized() {
     let mut s = session();
     s.run("exercise.insert", &json!({"title": "Moto", "questions": ["Velocità"]})).unwrap();
     let data = json!({
-        "items": [{"symbol": "d", "unit": "m", "units": ["", "cm", "km", "\u{1F}x"], "values": ["1", "2"]}],
+        "items": [
+            {"symbol": "d", "unit": "m", "units": ["k\u{1F}m", "cm", "km", "\u{1F}x"], "values": ["1", "2"]},
+            {"symbol": "t", "unit": "s", "units": ["min"], "values": ["1", "2"]}
+        ],
         "variants": ["A", "B"],
         "active": 1
     });
     s.run("exercise.setData", &json!({"data": data})).unwrap();
     let d = item(&mut s, 0);
-    assert_eq!(d["units"], json!(["m", "cm"]), "{d}");
+    assert_eq!(d["units"], json!(["km", "cm"]), "{d}");
+    assert_eq!(item(&mut s, 1)["units"], json!(["min", "s"]));
     assert!(texts(&s).contains(&"d = 2 cm".to_string()), "{:?}", texts(&s));
 }
