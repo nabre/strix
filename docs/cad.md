@@ -208,7 +208,11 @@ it into another entity's part, and an entity added later whose id looks like the
 driving dimensions, left out when there are none (a drawing without constraints saves the same
 bytes as before). Read leniently: what isn't a list is none; an item that isn't a constraint (an
 unknown `type`, a driving dimension without `value`, a non-string id) is left out; at most
-`MAX_CONSTRAINTS` (2000) kept. Made safe on every read, save and solve
+`MAX_CONSTRAINTS` (2000) kept. The size limit (`MAX_JSON_BYTES`, 8 MB) holds for the drawing as
+it would be saved, since the saved form can be larger than what was read (parts written
+explicitly, numbers in full): `from_json` refuses, with why, a drawing that would save past it, so
+what is read always saves and reads back; `Drawing::check_saved_size` tells the same before saving
+a drawing that grew in memory. Made safe on every read, save and solve
 (`sanitize_constraints`): a constraint whose references name geometry the drawing doesn't have,
 or that its kind doesn't take, is dropped — so **removing an entity drops the constraints that
 name it**, at the latest before its id can be given to a new entity by `add` or the drawing is
@@ -790,6 +794,7 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
 
 ## Revision history
 
+- 2026-11-30: constraints after the fifth review: the size limit holds for the saved form (`from_json` refuses a drawing that would save past it; `check_saved_size`).
 - 2026-11-30: constraints after the fourth review: parts written in the explicit form too (`=id.part`, the id escaped), so no reference changes target once read; a reference starting with `=` is always explicit.
 - 2026-11-30: constraints after the third review: an entity's id names it whole again (compatible reading), pinned as `=id` when it has a dot; `SolveReport::unchecked` from `check_constraints` (missing geometry, past the limits); a degenerate tangency retried with radii dearer than positions.
 - 2026-11-30: constraints after the second review: references read by their form, orphan constraints dropped before resolving, `check_constraints` and a failed resolve's two error lists, angles met on the final coordinates, no tangency by a radius of nothing, inner or outer tangency decided with the tolerance.
