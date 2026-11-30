@@ -162,7 +162,10 @@ const MIN_FIELD_W: f32 = 56.0;
 /// tested): [`LABEL_W`] and [`FIELD_W`] when they fit, narrower in a narrow pane, so a box is not
 /// cut at the pane's edge.
 fn form_widths(avail: f32) -> (f32, f32) {
-    let avail = if avail.is_finite() { avail.max(0.0) } else { LABEL_W + FIELD_W + 8.0 };
+    if !avail.is_finite() {
+        return (LABEL_W, FIELD_W);
+    }
+    let avail = avail.max(0.0);
     let label = LABEL_W.min(avail * 0.45).max(MIN_LABEL_W);
     let field = (avail - label - 8.0).clamp(MIN_FIELD_W, FIELD_W);
     (label, field)
@@ -278,7 +281,8 @@ fn question(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, quiz: 
             ui.horizontal(|ui| {
                 ui.add_space(inset(text_at, ui.available_width(), LABEL_W + FIELD_W + 8.0));
                 ui.vertical(|ui| {
-                    ui.set_max_width(LABEL_W + FIELD_W + 12.0);
+                    // No wider than the pane: a narrow one narrows the form ([`form_widths`]).
+                    ui.set_max_width((LABEL_W + FIELD_W + 12.0).min(ui.available_width()));
                     let mode = panel_mode(q, quiz);
                     crate::pane_kit::note(ui, tl!(mode_help(mode, q["grid"].as_bool().unwrap_or(true))));
                     details(app, ui, ex, k, q, mode);
@@ -454,6 +458,19 @@ fn form_label(ui: &mut Ui, text: &str) -> egui::Id {
     .inner
 }
 
+/// A cell of a [`form`]'s box column: what is added in it is given the box width (a number box
+/// fills it) and no more, a list's text cut short to fit, so it ends where every other box ends.
+fn field_cell<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
+    let w = field_w(ui);
+    ui.scope(|ui| {
+        ui.set_max_width(w);
+        ui.spacing_mut().interact_size.x = w;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        add(ui, w)
+    })
+    .inner
+}
+
 /// A text box of the [`form`]'s width, what is typed given back once it is left.
 fn form_box(ui: &mut Ui, key: impl std::hash::Hash + std::fmt::Debug, label: egui::Id, current: &str) -> Option<String> {
     ui.scope(|ui| {
@@ -469,7 +486,7 @@ fn space_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
     form(ui, ("exercise_quiz_space", ex, k), |ui| {
         form_label(ui, tl!("Height"));
         let h = q["height"].as_f64().unwrap_or(4.0);
-        if let Some(v) = num_field(ui, &format!("quiz_height_{ex}_{k}"), h, 0.5..=25.0, " cm", 1) {
+        if let Some(v) = field_cell(ui, |ui, _| num_field(ui, &format!("quiz_height_{ex}_{k}"), h, 0.5..=25.0, " cm", 1)) {
             set(app, json!({"height": v}));
         }
         ui.end_row();
@@ -482,24 +499,40 @@ fn space_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
         if grid {
             form_label(ui, tl!("Square size"));
             let sp = q["spacing"].as_f64().unwrap_or(5.0);
-            if let Some(v) = num_field(ui, &format!("quiz_spacing_{ex}_{k}"), sp, 2.0..=20.0, " mm", 1) {
+            if let Some(v) = field_cell(ui, |ui, _| num_field(ui, &format!("quiz_spacing_{ex}_{k}"), sp, 2.0..=20.0, " mm", 1)) {
                 set(app, json!({"spacing": v}));
             }
             ui.end_row();
             form_label(ui, tl!("Style"));
-            if let Some(st) = crate::graph_pane::style_combo(ui, &format!("quiz_{ex}_{k}"), q["gridStyle"].as_str().unwrap_or("solid")) {
+            let style = q["gridStyle"].as_str().unwrap_or("solid");
+            if let Some(st) = field_cell(ui, |ui, w| crate::graph_pane::style_combo_sized(ui, &format!("quiz_{ex}_{k}"), style, w)) {
                 set(app, json!({"gridStyle": st}));
             }
             ui.end_row();
             form_label(ui, tl!("Colour"));
             let theme = app.session.doc.settings.theme_colors.clone();
             let now = q["gridColor"].as_str().and_then(wordcraft_doc::Rgb::parse).map_or([0x9F, 0xC5, 0xE8], |c| [c.0, c.1, c.2]);
-            if let Some(c) = crate::graph_pane::color_combo(ui, &format!("quiz_{ex}_{k}"), &theme, now) {
+            if let Some(c) = field_cell(ui, |ui, w| color_cell(ui, &format!("quiz_{ex}_{k}"), &theme, now, w)) {
                 set(app, json!({"gridColor": format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2])}));
             }
             ui.end_row();
         }
     });
+}
+
+/// The answer space's colour in a box column `w` points wide: the swatch and the colour's name,
+/// shortened to what is left beside it (whole in its tooltip).
+fn color_cell(ui: &mut Ui, key: &str, theme: &[wordcraft_doc::Rgb], now: [u8; 3], w: f32) -> Option<[u8; 3]> {
+    let name = crate::graph_pane::color_name(now);
+    // The swatch, the space after it and the button's own margins.
+    let room = w - 16.0 - ui.spacing().item_spacing.x - 2.0 * ui.spacing().button_padding.x;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let fitted = crate::theme::fit_text(ui.painter(), &name, &font, 0.0, egui::Color32::PLACEHOLDER, room);
+    let picked = crate::graph_pane::color_combo_named(ui, key, theme, now, &fitted);
+    if fitted != name {
+        ui.response().on_hover_text(name);
+    }
+    picked
 }
 
 /// A calculation, or a problem's question: the result its working gives, then how it is written
@@ -549,19 +582,21 @@ fn result_format(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, s
 
         let decimals = form_label(ui, tl!("Decimal Places"));
         let current = format["decimals"].as_u64();
-        let combo = craft_ui::ComboBox::from_id_salt(("question_decimals", ex, k))
-            .width(field_w(ui))
-            .selected_text(current.map_or_else(|| tl!("Automatic").to_string(), |n| n.to_string()))
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_none(), tl!("Automatic")).clicked() {
-                    change(app, "decimals", Value::Null);
-                }
-                for n in 0..=15 {
-                    if ui.selectable_label(current == Some(n), n.to_string()).clicked() {
-                        change(app, "decimals", json!(n));
+        let combo = field_cell(ui, |ui, w| {
+            craft_ui::ComboBox::from_id_salt(("question_decimals", ex, k))
+                .width(w)
+                .selected_text(current.map_or_else(|| tl!("Automatic").to_string(), |n| n.to_string()))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(current.is_none(), tl!("Automatic")).clicked() {
+                        change(app, "decimals", Value::Null);
                     }
-                }
-            });
+                    for n in 0..=15 {
+                        if ui.selectable_label(current == Some(n), n.to_string()).clicked() {
+                            change(app, "decimals", json!(n));
+                        }
+                    }
+                })
+        });
         combo.response.labelled_by(decimals);
         ui.end_row();
 
@@ -569,16 +604,18 @@ fn result_format(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, s
         let modes =
             [(None, tl!("Automatic")), (Some("nearest"), tl!("Round to Nearest")), (Some("up"), tl!("Round Up")), (Some("down"), tl!("Round Down"))];
         let mode = format["stepMode"].as_str();
-        let combo = craft_ui::ComboBox::from_id_salt(("question_rounding", ex, k))
-            .width(field_w(ui))
-            .selected_text(modes.iter().find(|(key, _)| *key == mode).map_or_else(|| tl!("Automatic"), |(_, label)| *label))
-            .show_ui(ui, |ui| {
-                for (key, label) in modes {
-                    if ui.selectable_label(key == mode, label).clicked() {
-                        change(app, "stepMode", json!(key));
+        let combo = field_cell(ui, |ui, w| {
+            craft_ui::ComboBox::from_id_salt(("question_rounding", ex, k))
+                .width(w)
+                .selected_text(modes.iter().find(|(key, _)| *key == mode).map_or_else(|| tl!("Automatic"), |(_, label)| *label))
+                .show_ui(ui, |ui| {
+                    for (key, label) in modes {
+                        if ui.selectable_label(key == mode, label).clicked() {
+                            change(app, "stepMode", json!(key));
+                        }
                     }
-                }
-            });
+                })
+        });
         combo.response.labelled_by(rounding);
         ui.end_row();
 
@@ -730,7 +767,7 @@ fn add_question_menu(app: &mut WordApp, ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use serde_json::{Value, json};
     use wordcraft_engine::Session;
 
@@ -850,6 +887,60 @@ mod tests {
         assert_eq!(super::inset(40.0, 600.0, 200.0), 40.0);
         assert_eq!(super::inset(80.0, 230.0, 200.0), 30.0);
         assert_eq!(super::inset(80.0, 150.0, 200.0), 0.0);
+    }
+
+    /// Found in review (card 3): the answer space's controls kept widths of their own (the style
+    /// list 130 points, the colour its name's), so in a narrow pane they ran past its edge even
+    /// though the form's columns fitted. Measured on the controls themselves (an open answer's
+    /// space, a calculation's result format): each stays inside the pane, and every box starts
+    /// and ends where the others do.
+    #[test]
+    fn answer_space_controls_stay_inside_a_narrow_pane() {
+        use egui::accesskit::Role;
+        for width in [200.0_f32, 240.0, 600.0] {
+            let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Intro")), crate::Services::default());
+            app.run(
+                "exercise.insert",
+                json!({"kind": "open", "questions": [
+                    {"text": "Descrivi il ciclo dell'acqua.", "type": "open"},
+                    {"text": "Calcola la velocità media.", "type": "calc"}
+                ]}),
+            )
+            .unwrap();
+            let st = app.session.run("exercise.questions", &json!({})).unwrap();
+            let ex = st["exercise"].as_u64().unwrap();
+            assert_eq!(st["questions"][0]["grid"], true, "{st}");
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 900.0))
+                .build_ui_state(|ui, app: &mut WordApp| super::pane(app, ui), app);
+            h.ctx.data_mut(|d| {
+                d.insert_temp(super::open_id(ex, 0), true);
+                d.insert_temp(super::open_id(ex, 1), true);
+            });
+            h.run_steps(4);
+            assert_eq!(h.query_all_by_label(tl!("Style")).count(), 2, "{width}: the squared space's settings are shown");
+            assert!(h.query_by_label(tl!("Rounding")).is_some(), "{width}: the result format is shown");
+            let mut boxes = Vec::new();
+            for role in [Role::ComboBox, Role::SpinButton, Role::Button, Role::CheckBox, Role::TextInput] {
+                for node in h.query_all_by_role(role) {
+                    let r = node.rect();
+                    assert!(r.right() <= width + 0.5, "{width}: {role:?} {:?} ends at {} past the pane", node.accesskit_node().label(), r.right());
+                    let label = node.accesskit_node().label().unwrap_or_default();
+                    // Not on the row: the type list, the points box.
+                    let on_row = label.starts_with(tl!("Question Type")) || label == "pt";
+                    if matches!(role, Role::ComboBox | Role::SpinButton | Role::TextInput) && !on_row {
+                        boxes.push(r);
+                    }
+                }
+            }
+            // Two heights, square sizes and styles; unit, decimals, rounding, step, tolerance: one
+            // column.
+            assert_eq!(boxes.len(), 11, "{width}: {boxes:?}");
+            let first = boxes[0];
+            for b in &boxes {
+                assert!((b.left() - first.left()).abs() < 0.5 && (b.right() - first.right()).abs() < 0.5, "{width}: {boxes:?}");
+            }
+        }
     }
 
     /// A worked example gives no points: its row says so instead of offering a box that is
