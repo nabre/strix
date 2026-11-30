@@ -33,6 +33,16 @@ fn near(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol
 }
 
+/// The constraints a failed resolve says can't be met with the new values…
+fn with_new(errors: &[(String, String)]) -> Vec<&str> {
+    errors.iter().filter(|(_, m)| m.contains("new values")).map(|(id, _)| id.as_str()).collect()
+}
+
+/// …and those not met in the geometry it keeps.
+fn in_kept(errors: &[(String, String)]) -> Vec<&str> {
+    errors.iter().filter(|(_, m)| m.contains("geometry kept")).map(|(id, _)| id.as_str()).collect()
+}
+
 /// Criterion 1: a nearly level line made level moves as little as it can.
 #[test]
 fn a_horizontal_line_levels_with_the_least_movement() {
@@ -124,9 +134,12 @@ fn conflicting_constraints_leave_the_drawing_untouched() {
     assert_eq!(report.unsatisfied, ["c1", "c2"]);
     assert!(report.iterations <= MAX_ITERATIONS);
     assert_eq!(dr, before);
-    // Resolving reports them with the expressions' errors.
+    // Resolving reports them with the expressions' errors: not met with the new values, nor in
+    // the geometry kept.
     let errors = dr.resolve(&sheet(&[]));
-    assert_eq!(errors.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["c1", "c2"], "{errors:?}");
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert_eq!(with_new(&errors), ["c1", "c2"], "{errors:?}");
+    assert_eq!(in_kept(&errors), ["c1", "c2"], "{errors:?}");
     assert_eq!(dr, before);
     // A length held with an angle that can't both be: the same.
     let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}],
@@ -273,7 +286,9 @@ fn expression_coordinates_never_move() {
     );
     let before = dr.clone();
     let errors = dr.resolve(&sheet(&["L = 2 m", "h = 1 m"]));
-    assert_eq!(errors.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["c2"], "{errors:?}");
+    assert_eq!(with_new(&errors), ["c2"], "{errors:?}");
+    // The geometry kept is the one before resolving (never evaluated: both lines of no length).
+    assert_eq!(in_kept(&errors), ["c1", "c2"], "{errors:?}");
     assert_eq!(dr, before, "not met: the geometry it had");
     // The level one alone: met, and implied by its expressions.
     dr.constraints.pop();
@@ -564,7 +579,9 @@ fn a_failed_resolve_keeps_the_coordinates_it_had() {
         "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "vertical", "on": ["e1"]}]}"#);
     let before = dr.clone();
     let errors = dr.resolve(&sheet(&["W = 40 mm"]));
-    assert_eq!(ids_of(&errors), ["c1", "c2"], "{errors:?}");
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert_eq!(with_new(&errors), ["c1", "c2"], "{errors:?}");
+    assert_eq!(in_kept(&errors), ["c1", "c2"], "{errors:?}");
     assert_eq!(ends(&dr, "e1"), ends(&before, "e1"));
     assert_eq!(dr, before);
     // Met, the parameter's value is applied with the solution.
@@ -689,4 +706,110 @@ fn fixing_a_huge_polyline_many_times_is_quick() {
     let report = dr.solve_constraints();
     assert!(report.converged, "{report:?}");
     assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+// ---- Second review of PR #145 ----------------------------------------------------------------
+
+/// Review 2.4: a reference is read by its form: with a dot, an entity's part; without, a whole
+/// entity. An entity whose id has a dot can't be named whole, so removing it never turns a
+/// constraint into one on another entity's part.
+#[test]
+fn a_reference_with_a_dot_is_always_a_part() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}, {"id": "e1.a", "type": "point", "p": [5, 50]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1.a"]}, {"id": "c2", "type": "horizontal", "on": ["e1"]}]}"#);
+    // `e1.a` is line e1's start: held, so the line turns about it.
+    assert!(dr.solve_constraints().converged);
+    let (a, b) = ends(&dr, "e1");
+    assert_eq!(a, Pt::new(0.0, 0.0));
+    assert!(near(b.y, 0.0, 1e-6), "{b:?}");
+    // Removing the point named `e1.a` changes nothing of what the constraints mean.
+    let before = dr.constraints.clone();
+    dr.remove(&[1]);
+    assert!(dr.solve_constraints().converged);
+    assert_eq!(dr.constraints, before);
+}
+
+/// Review 2.7: a tangency that shrinks a radius to nothing isn't one.
+#[test]
+fn a_tangency_never_shrinks_a_radius_to_nothing() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "circle", "c": [0, 0], "r": 10}, {"id": "e2", "type": "circle", "c": [0, 0], "r": 10}],
+        "constraints": [{"id": "c1", "type": "tangent", "on": ["e1", "e2"]}, {"id": "c2", "type": "fixed", "on": ["e1.c", "e2.c"]}]}"#);
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c1"], "{report:?}");
+    assert_eq!(dr, before);
+    // A line through a circle's centre held there: not tangent by a radius of nothing.
+    let mut dr =
+        d(r#"{"entities": [{"id": "e1", "type": "line", "a": [-20, 0], "b": [20, 0]}, {"id": "e2", "type": "circle", "c": [0, 0], "r": 10}],
+        "constraints": [{"id": "c1", "type": "tangent", "on": ["e1", "e2"]}, {"id": "c2", "type": "fixed", "on": ["e1", "e2.c"]}]}"#);
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c1"], "{report:?}");
+    assert_eq!(dr, before);
+}
+
+/// Review 2.8: a failed resolve says which constraints fail with the new values, and which
+/// aren't met in the geometry it keeps, apart.
+#[test]
+fn a_failed_resolve_reports_the_new_values_and_the_geometry_kept_apart() {
+    let mut dr = d(
+        r#"{"entities": [{"id": "e1", "type": "line", "a": [0, "W"], "b": [100, 5]}, {"id": "e2", "type": "circle", "c": [0, 50], "r": 10}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "fixed", "on": ["e2"]}, {"id": "c3", "type": "radius", "on": ["e2"], "value": 20}]}"#,
+    );
+    let before = dr.clone();
+    let errors = dr.resolve(&sheet(&["W = 5 mm"]));
+    assert_eq!(dr, before);
+    assert_eq!(with_new(&errors), ["c3"], "{errors:?}");
+    assert_eq!(in_kept(&errors), ["c1", "c3"], "{errors:?}");
+    // The check never changes the drawing, and agrees with the kept geometry.
+    let report = dr.check_constraints();
+    assert_eq!(dr, before);
+    assert!(!report.converged && report.unsatisfied == ["c1", "c3"] && report.iterations == 0, "{report:?}");
+}
+
+/// Review 2.10: met means met on the final coordinates, even when the line grew on the way;
+/// solving again does nothing.
+#[test]
+fn a_line_stretched_by_its_length_is_level_within_the_tolerance() {
+    for on in [r#"["e1"]"#, r#"["e1.a", "e1.b"]"#] {
+        let json = format!(
+            r#"{{"entities": [{{"id": "e1", "type": "line", "a": [0, 0], "b": [1, 0.0000005]}}],
+            "constraints": [{{"id": "c1", "type": "horizontal", "on": {on}}}, {{"id": "c2", "type": "distance", "on": ["e1"], "value": 1000}}]}}"#
+        );
+        let mut dr = d(&json);
+        let report = dr.solve_constraints();
+        assert!(report.converged, "{on}: {report:?}");
+        let (a, b) = ends(&dr, "e1");
+        assert!((b.y - a.y).abs() <= TOLERANCE, "{on}: {a:?} {b:?}");
+        assert!(near(length(&dr, "e1"), 1000.0, TOLERANCE), "{on}");
+        let again = dr.solve_constraints();
+        assert!(again.converged && again.iterations == 0, "{on}: {again:?}");
+    }
+}
+
+/// Review 2.11: an inner tangency of huge circles whose centres are apart (by more than the
+/// tolerance) is one.
+#[test]
+fn an_inner_tangency_of_huge_circles_is_kept() {
+    let mut dr = d(
+        r#"{"entities": [{"id": "e1", "type": "circle", "c": [0, 0], "r": 1000000}, {"id": "e2", "type": "circle", "c": [0.0001, 0], "r": 999999.9999}],
+        "constraints": [{"id": "c1", "type": "tangent", "on": ["e1", "e2"]}, {"id": "c2", "type": "fixed", "on": ["e1", "e2"]}]}"#,
+    );
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.iterations == 0, "{report:?}");
+}
+
+/// Review 2.12: a constraint left naming a removed entity is gone before resolving: its value
+/// (failing or not) never blocks the others.
+#[test]
+fn an_orphan_dimension_never_blocks_the_others() {
+    let mut dr =
+        d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}, {"id": "e2", "type": "line", "a": [0, 50], "b": [100, 60]}],
+        "constraints": [{"id": "c1", "type": "distance", "on": ["e1"], "value": "b/0"}, {"id": "c2", "type": "horizontal", "on": ["e2"]}]}"#);
+    dr.remove(&[0]);
+    let errors = dr.resolve(&sheet(&["b = 2 m"]));
+    assert!(errors.is_empty(), "{errors:?}");
+    let (a, b) = ends(&dr, "e2");
+    assert!(near(a.y, b.y, 1e-6), "{a:?} {b:?}");
+    assert_eq!(dr.constraints.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c2"]);
 }

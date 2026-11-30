@@ -215,19 +215,17 @@ impl Drawing {
         // The report describes the geometry the drawing has now: the solution, or the drawing
         // as it was.
         let at = if converged { &out.x } else { &sys.x0 };
-        let bad = if converged { vec![false; n] } else { sys.unmet(at, out.tol, n) };
-        let rows: Vec<Row> = sys.eqs.iter().map(|e| e.row(at)).collect();
-        let dependent = dependent_rows(&rows, sys.slots.len(), &sys.eqs);
-        let mut all_dependent: Vec<Option<bool>> = vec![None; n];
-        for (eq, dep) in sys.eqs.iter().zip(&dependent) {
-            if let Some(a) = all_dependent.get_mut(eq.con) {
-                *a = Some(a.unwrap_or(true) && *dep);
-            }
-        }
-        // A constraint not met is reported as such, never also as implied by the others.
-        let redundant: Vec<bool> = all_dependent.iter().zip(&bad).map(|(a, b)| a.unwrap_or(false) && !b).collect();
-        let ids = |flags: &[bool]| self.constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
-        SolveReport { converged, unsatisfied: ids(&bad), redundant: ids(&redundant), iterations: out.iterations }
+        let mut report = sys.report(&self.constraints, at, out.tol);
+        report.iterations = out.iterations;
+        report
+    }
+
+    /// The constraints checked on the geometry as it is, nothing moved or dropped: which aren't
+    /// met, which are redundant (as [`Drawing::solve_constraints`] reports them); `converged`
+    /// when all are met, `iterations` 0.
+    pub fn check_constraints(&self) -> SolveReport {
+        let sys = System::build(&self.entities, &self.constraints);
+        sys.report(&self.constraints, &sys.x0, sys.tolerance())
     }
 
     /// Constraints made safe: at most [`MAX_CONSTRAINTS`], each naming geometry the drawing has
@@ -333,14 +331,19 @@ fn shapes(entities: &[Entity], ids: &HashMap<&str, usize>, on: &[String]) -> Opt
     on.iter().map(|s| shape(entities, ids, s)).collect()
 }
 
-/// The geometry `s` names: an entity id (whole), else `id.part`.
+/// The geometry `s` names, read by its form alone (never by which entities exist, so removing
+/// one never turns a reference into another): `id.part` (split at the last dot) a part, an id
+/// without a dot a whole entity. An entity whose id has a dot can't be named whole.
 fn shape(entities: &[Entity], ids: &HashMap<&str, usize>, s: &str) -> Option<Shape> {
-    if let Some(&i) = ids.get(s) {
-        return whole(entities, i);
+    match s.rsplit_once('.') {
+        Some((id, part)) => part_shape(entities, *ids.get(id)?, part),
+        None => whole(entities, *ids.get(s)?),
     }
-    let (id, part) = s.rsplit_once('.')?;
-    let &i = ids.get(id)?;
-    part_shape(entities, i, part)
+}
+
+/// The entity a reference names whole, if it does.
+fn whole_id(ids: &HashMap<&str, usize>, s: &str) -> Option<usize> {
+    if s.contains('.') { None } else { ids.get(s).copied() }
 }
 
 fn plain(i: usize, k: usize) -> PtS {
@@ -1033,8 +1036,8 @@ impl System {
             if c.kind == ConstraintKind::Fixed {
                 for (name, sh) in c.on.iter().zip(s) {
                     // An entity named whole is held whole, whatever its shape says.
-                    match ids.get(name.as_str()) {
-                        Some(&i) => {
+                    match whole_id(&ids, name) {
+                        Some(i) => {
                             b.fixed_whole.insert(i);
                         }
                         None => b.mark_fixed(sh),
@@ -1052,6 +1055,24 @@ impl System {
             }
         }
         System { slots: b.slots, x0: b.x0, eqs, extent: b.extent }
+    }
+
+    /// The report on the geometry `x` (iterations left at 0).
+    fn report(&self, constraints: &[Constraint], x: &[f64], tol: f64) -> SolveReport {
+        let n = constraints.len();
+        let bad = self.unmet(x, tol, n);
+        let rows: Vec<Row> = self.eqs.iter().map(|e| e.row(x)).collect();
+        let dependent = dependent_rows(&rows, self.slots.len(), &self.eqs);
+        let mut all_dependent: Vec<Option<bool>> = vec![None; n];
+        for (eq, dep) in self.eqs.iter().zip(&dependent) {
+            if let Some(a) = all_dependent.get_mut(eq.con) {
+                *a = Some(a.unwrap_or(true) && *dep);
+            }
+        }
+        // A constraint not met is reported as such, never also as implied by the others.
+        let redundant: Vec<bool> = all_dependent.iter().zip(&bad).map(|(a, b)| a.unwrap_or(false) && !b).collect();
+        let ids = |flags: &[bool]| constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
+        SolveReport { converged: !bad.contains(&true), unsatisfied: ids(&bad), redundant: ids(&redundant), iterations: 0 }
     }
 
     /// For each of the `n` constraints, whether some equation of it isn't met at `x` (or is met

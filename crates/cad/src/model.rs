@@ -1566,18 +1566,25 @@ impl Drawing {
             }
         }
         let Some((entities, constraints)) = kept else { return errors };
+        // Why it failed with the new values, then what isn't met in the geometry kept (checked
+        // once it is back, without moving it): two lists, told apart by their messages.
+        let skip = unvalued.clone();
         let failed: Vec<(String, String)> = if unvalued.is_empty() {
             let report = self.solve_constraints();
-            let why = "constraint not met: the geometry can't satisfy it with the others; the drawing keeps its geometry";
+            let why = "constraint can't be met with the new values; the drawing keeps the geometry it had";
             report.unsatisfied.into_iter().map(|id| (id, why.to_string())).collect()
         } else {
-            let why = "the constraint's value didn't evaluate: the constraints weren't solved; the drawing keeps its geometry";
+            let why = "the constraint's value didn't evaluate, so nothing was solved with the new values; the drawing keeps the geometry it had";
             unvalued.into_iter().map(|id| (id, why.to_string())).collect()
         };
         if !failed.is_empty() {
             self.entities = entities;
             self.constraints = constraints;
             errors.extend(failed);
+            // (A value that didn't evaluate has no meaning to check against.)
+            let why = "constraint not met in the geometry kept";
+            let kept = self.check_constraints().unsatisfied.into_iter().filter(|id| !skip.contains(id));
+            errors.extend(kept.map(|id| (id, why.to_string())));
         }
         errors
     }
