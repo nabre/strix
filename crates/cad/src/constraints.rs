@@ -187,6 +187,11 @@ pub struct SolveReport {
     pub redundant: Vec<String>,
     /// Solver iterations spent.
     pub iterations: usize,
+    /// The constraints that couldn't be checked at all: naming geometry the drawing doesn't
+    /// have, in a combination their kind doesn't take, or past the limits
+    /// ([`MAX_CONSTRAINTS`], 64 references). Only [`Drawing::check_constraints`] can report any
+    /// (solving drops them first); `converged` is then false.
+    pub unchecked: Vec<String>,
 }
 
 impl Drawing {
@@ -810,6 +815,8 @@ struct System {
     eqs: Vec<Eq>,
     /// The largest magnitude of the numbers involved (for the tolerance).
     extent: f64,
+    /// By constraint, whether it is in the system (else it couldn't be checked).
+    checked: Vec<bool>,
 }
 
 struct Builder<'a> {
@@ -1029,11 +1036,20 @@ impl Builder<'_> {
 impl System {
     fn build(entities: &[Entity], constraints: &[Constraint]) -> System {
         let ids = entity_ids(entities);
+        // Within the limits, on geometry the drawing has, in a combination the kind takes.
         let found: Vec<(usize, &Constraint, Vec<Shape>)> = constraints
             .iter()
             .enumerate()
+            .take(MAX_CONSTRAINTS)
+            .filter(|(_, c)| c.on.len() <= MAX_REFS)
             .filter_map(|(i, c)| shapes(entities, &ids, &c.on).filter(|s| fits(&c.kind, s)).map(|s| (i, c, s)))
             .collect();
+        let mut checked = vec![false; constraints.len()];
+        for (i, ..) in &found {
+            if let Some(c) = checked.get_mut(*i) {
+                *c = true;
+            }
+        }
         let mut b = Builder {
             entities,
             fixed: HashSet::new(),
@@ -1070,7 +1086,7 @@ impl System {
                 eqs.push(Eq { con: *con, vars: f_vars(&f), f, radii });
             }
         }
-        let mut sys = System { slots: b.slots, x0: b.x0, eqs, extent: b.extent };
+        let mut sys = System { slots: b.slots, x0: b.x0, eqs, extent: b.extent, checked };
         // Two circles' tangency: inside or outside, decided with the tolerance that will judge it.
         let tol = sys.tolerance();
         for eq in &mut sys.eqs {
@@ -1099,7 +1115,14 @@ impl System {
         // A constraint not met is reported as such, never also as implied by the others.
         let redundant: Vec<bool> = all_dependent.iter().zip(&bad).map(|(a, b)| a.unwrap_or(false) && !b).collect();
         let ids = |flags: &[bool]| constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
-        SolveReport { converged: !bad.contains(&true), unsatisfied: ids(&bad), redundant: ids(&redundant), iterations: 0 }
+        let unchecked: Vec<bool> = (0..n).map(|i| !self.checked.get(i).copied().unwrap_or(false)).collect();
+        SolveReport {
+            converged: !bad.contains(&true) && !unchecked.contains(&true),
+            unsatisfied: ids(&bad),
+            redundant: ids(&redundant),
+            iterations: 0,
+            unchecked: ids(&unchecked),
+        }
     }
 
     /// For each of the `n` constraints, whether some equation of it isn't met at `x` (or is met

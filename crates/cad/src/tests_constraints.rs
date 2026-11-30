@@ -647,17 +647,13 @@ fn a_negative_radius_is_the_circle_drawn() {
     }
 }
 
-/// Review 7: two circles one on the other aren't tangent: fixed, the constraint isn't met; free
-/// (the second's radius held, so it can't touch by shrinking to nothing: see
-/// `a_tangency_never_shrinks_a_radius_to_nothing`), they move apart to touch outside.
+/// Reviews 7 and 3.15: two circles one on the other aren't tangent: fixed, the constraint isn't
+/// met; the second free (centre and radius), it moves away to touch outside, keeping its radius
+/// rather than shrinking it to nothing.
 #[test]
 fn circles_on_each_other_are_not_tangent() {
     let json = |fixed: bool| {
-        let fix = if fixed {
-            r#", {"id": "c2", "type": "fixed", "on": ["e1", "e2"]}"#
-        } else {
-            r#", {"id": "c2", "type": "fixed", "on": ["e1"]}, {"id": "c3", "type": "radius", "on": ["e2"], "value": 5}"#
-        };
+        let fix = if fixed { r#", {"id": "c2", "type": "fixed", "on": ["e1", "e2"]}"# } else { r#", {"id": "c2", "type": "fixed", "on": ["e1"]}"# };
         format!(
             r#"{{"entities": [{{"id": "e1", "type": "circle", "c": [0, 0], "r": 10}}, {{"id": "e2", "type": "circle", "c": [0, 0], "r": 10}}],
             "constraints": [{{"id": "c1", "type": "tangent", "on": ["e1", "e2"]}}{fix}]}}"#
@@ -671,8 +667,9 @@ fn circles_on_each_other_are_not_tangent() {
     let mut dr = d(&json(false));
     assert!(dr.solve_constraints().converged);
     let Kind::Circle { c, r } = &dr.entities[1].kind else { panic!() };
-    assert!(near(r.value.abs(), 5.0, 1e-6), "{r:?}");
-    assert!(near(c.pt().len(), 15.0, 1e-6), "touching outside: {c:?}");
+    // Touching outside, the radius about what it was (centres moved, not the radius shrunk).
+    assert!(near(c.pt().len(), 10.0 + r.value.abs(), 1e-6), "touching outside: {c:?} {r:?}");
+    assert!(r.value.abs() > 9.0, "{r:?}");
 }
 
 /// Review 8: when the constraints can't be met, the report describes the geometry kept, and a
@@ -714,23 +711,71 @@ fn fixing_a_huge_polyline_many_times_is_quick() {
 
 // ---- Second review of PR #145 ----------------------------------------------------------------
 
-/// Review 2.4: a reference is read by its form: with a dot, an entity's part; without, a whole
-/// entity. An entity whose id has a dot can't be named whole, so removing it never turns a
-/// constraint into one on another entity's part.
+/// Reviews 2.4 and 3.13: a reference that is an entity's id names that entity whole, dot or not
+/// (as it always did); otherwise `id.part`. Once read, a whole entity whose id has a dot is
+/// written `=id`, so it never turns into another entity's part when that entity is removed.
 #[test]
-fn a_reference_with_a_dot_is_always_a_part() {
-    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}, {"id": "e1.a", "type": "point", "p": [5, 50]}],
-        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1.a"]}, {"id": "c2", "type": "horizontal", "on": ["e1"]}]}"#);
-    // `e1.a` is line e1's start: held, so the line turns about it.
-    assert!(dr.solve_constraints().converged);
-    let (a, b) = ends(&dr, "e1");
-    assert_eq!(a, Pt::new(0.0, 0.0));
-    assert!(near(b.y, 0.0, 1e-6), "{b:?}");
-    // Removing the point named `e1.a` changes nothing of what the constraints mean.
-    let before = dr.constraints.clone();
+fn a_reference_naming_an_id_with_a_dot_keeps_its_entity() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}, {"id": "e1.a", "type": "point", "p": [20, 30]},
+        {"id": "e2", "type": "point", "p": [20, 40]}, {"id": "line.1", "type": "line", "a": [0, 50], "b": [100, 55]}],
+        "constraints": [{"id": "c1", "type": "coincident", "on": ["e1.a", "e2"]}, {"id": "c2", "type": "fixed", "on": ["e2", "e1"]},
+        {"id": "c3", "type": "horizontal", "on": ["line.1"]}, {"id": "c4", "type": "horizontal", "on": ["line.1.a", "line.1.b"]}]}"#);
+    assert_eq!(dr.constraints[0].on, ["=e1.a", "e2"], "the point, pinned");
+    assert_eq!(dr.constraints[2].on, ["=line.1"]);
+    assert_eq!(dr.constraints[3].on, ["line.1.a", "line.1.b"], "parts stay as they are");
+    let json = dr.to_json();
+    assert!(json.contains(r#""on":["=e1.a","e2"]"#), "{json}");
+    assert_eq!(d(&json).to_json(), json);
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    // The point moved onto e2; the line didn't.
+    let Kind::Point { p } = &dr.entities[1].kind else { panic!() };
+    assert_eq!(p.pt(), Pt::new(20.0, 40.0));
+    assert_eq!(ends(&dr, "e1"), (Pt::new(0.0, 0.0), Pt::new(100.0, 10.0)));
+    let (a, b) = ends(&dr, "line.1");
+    assert!(near(a.y, b.y, 1e-6), "{a:?} {b:?}");
+    // Removing the point drops its constraint; it never becomes one on line e1's start.
     dr.remove(&[1]);
-    assert!(dr.solve_constraints().converged);
-    assert_eq!(dr.constraints, before);
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    assert_eq!(dr.constraints.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c2", "c3", "c4"]);
+    assert_eq!(ends(&dr, "e1"), (Pt::new(0.0, 0.0), Pt::new(100.0, 10.0)));
+    // `=id` names an entity whole even when its id starts with `=`.
+    let dr = d(
+        r#"{"entities": [{"id": "=p", "type": "point", "p": [0, 0]}], "constraints": [{"type": "fixed", "on": ["=p"]}, {"type": "fixed", "on": ["==p"]}]}"#,
+    );
+    assert_eq!(dr.constraints.len(), 2);
+    assert!(dr.constraints.iter().all(|c| c.on == ["==p"]), "{:?}", dr.constraints);
+}
+
+/// Review 3.14: a check never calls met what it can't check: a constraint naming geometry the
+/// drawing doesn't have, or past the limits, is reported as unchecked (and nothing changes).
+#[test]
+fn a_check_reports_what_it_cannot_check() {
+    let mut dr =
+        d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}, {"id": "e2", "type": "line", "a": [0, 50], "b": [100, 50]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "horizontal", "on": ["e2"]}]}"#);
+    assert!(dr.check_constraints().converged);
+    dr.remove(&[0]);
+    let before = dr.clone();
+    let report = dr.check_constraints();
+    assert_eq!(dr, before);
+    assert!(!report.converged && report.unchecked == ["c1"] && report.unsatisfied.is_empty(), "{report:?}");
+    // Through the public model: an entity that isn't there, too many references.
+    dr.constraints.push(Constraint { id: "c3".into(), kind: ConstraintKind::Horizontal, on: vec!["e999".into()] });
+    dr.constraints.push(Constraint { id: "c4".into(), kind: ConstraintKind::Fixed, on: vec!["e2".into(); 65] });
+    let report = dr.check_constraints();
+    assert_eq!(report.unchecked, ["c1", "c3", "c4"], "{report:?}");
+    assert!(!report.converged);
+    // Past the most constraints a drawing keeps: unchecked.
+    let mut many = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}]}"#);
+    many.constraints =
+        (0..MAX_CONSTRAINTS + 2).map(|i| Constraint { id: format!("c{}", i + 1), kind: ConstraintKind::Horizontal, on: vec!["e1".into()] }).collect();
+    let report = many.check_constraints();
+    assert_eq!(report.unchecked.len(), 2, "{:?}", report.unchecked);
+    // Solving makes the constraints safe first: nothing is left unchecked.
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.unchecked.is_empty(), "{report:?}");
 }
 
 /// Review 2.7: a tangency that shrinks a radius to nothing isn't one.
