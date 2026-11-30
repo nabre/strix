@@ -208,17 +208,23 @@ it into another entity's part, and an entity added later whose id looks like the
 driving dimensions, left out when there are none (a drawing without constraints saves the same
 bytes as before). Read leniently: what isn't a list is none; an item that isn't a constraint (an
 unknown `type`, a driving dimension without `value`, a non-string id) is left out; at most
-`MAX_CONSTRAINTS` (2000) kept. The size limit (`MAX_JSON_BYTES`, 8 MB) holds for the drawing as
-it would be saved, since the saved form can be larger than what was read (parts written
-explicitly, numbers in full): `from_json` refuses, with why, a drawing that would save past it, so
-what is read always saves and reads back; `Drawing::check_saved_size` tells the same before saving
-a drawing that grew in memory. Made safe on every read, save and solve
+`MAX_CONSTRAINTS` (2000) kept. **Saving** goes through `Drawing::save_json(&self) ->
+Result<String, String>`: the canonical JSON when it is within the size limit (`MAX_JSON_BYTES`,
+8 MB) and so reads back, else why not and nothing to write — a drawing that grew in memory past
+the limit is refused before it replaces the one saved (`to_json` gives the bytes whatever their
+size). The saved form of constraints can be larger than what was read (references written
+explicitly), so `from_json` refuses, with why, a drawing **with constraints** that would save past
+the limit: what is read with constraints always saves and reads back. A drawing **without
+constraints** reads as it always did, even when its canonical form is larger than what was read
+(coordinates in exponent notation written in full); its `save_json` says if it is past the limit.
+Made safe on every read, save and solve
 (`sanitize_constraints`): a constraint whose references name geometry the drawing doesn't have,
 or that its kind doesn't take, is dropped — so **removing an entity drops the constraints that
 name it**, at the latest before its id can be given to a new entity by `add` or the drawing is
 resolved; values finite; ids unique and non-empty (good ones kept, the others given fresh `cN`).
 (`Drawing::remove` itself, in `edit.rs`, doesn't drop them yet: an id given again by another
-edit's `fresh_id` before then, Explode for one, would carry them.)
+edit's `fresh_id` before then, Explode for one, would carry them. The fix is one line outside this
+crate's model files, `self.sanitize_constraints();` at the end of `remove`.)
 
 **Solving.** `Drawing::solve_constraints(&mut self) -> SolveReport` moves the coordinates the
 constraints reach, with the driving values as they are; `Drawing::resolve` evaluates the
@@ -233,8 +239,8 @@ kept («… not met in the geometry kept»). `Drawing::check_constraints(&self) 
 the geometry as it is, moving and dropping nothing; a constraint it can't check (naming geometry
 the drawing doesn't have, in a combination its kind doesn't take, or past `MAX_CONSTRAINTS` or 64
 references) is listed in `unchecked`, never taken as met.
-`SolveReport { converged, unsatisfied, redundant, iterations, unchecked }` (`unchecked` only from
-`check_constraints`: solving drops such constraints first):
+`SolveReport { converged, unsatisfied, redundant, dependent, iterations, unchecked }`
+(`unchecked` only from `check_constraints`: solving drops such constraints first):
 
 - Unknowns: every literal coordinate, radius or arc angle a constraint reaches. A coordinate
   that is an **expression** is driven by the calculations and never moves; neither does what a
@@ -245,8 +251,9 @@ references) is listed in `unchecked`, never taken as met.
   perpendicular, angle) is the angle folded into (−90°, 90°], whose slope is the same everywhere
   (a plumb line made level still turns); whether it is met is measured on the final coordinates
   (the angle at the lines' lengths then: a line a dimension stretched is still level within the
-  tolerance). A direction of a segment no longer than the tolerance, an inner tangency of two
-  circles on each other, or a tangency whose radius is at or below the tolerance, is never met.
+  tolerance). A direction of a segment no longer than the tolerance, a point on (or at a
+  distance from, or a circle tangent to) such a line, an inner tangency of two circles on each
+  other, or a tangency whose radius is at or below the tolerance, is never met.
 - Levenberg-Marquardt whose steps are the **least-norm** ones (`Jᵀ(JJᵀ + λI)⁻¹r`, always in the
   Jacobian's row space): an under-constrained drawing moves as little as it can — a nearly level
   line made level turns about its middle and keeps its length. A step turns no direction more
@@ -263,10 +270,19 @@ references) is listed in `unchecked`, never taken as met.
   saves the same bytes).
 - **All or nothing**: if any constraint can't be met, `converged` is false and nothing moves.
   The report describes the geometry the drawing keeps (the solution, else the drawing as it
-  was): `unsatisfied` lists the constraints not met there (in order); `redundant` the ones the
-  constraints before them already imply there (their gradients in the span of the earlier ones'
-  among the constraints sharing unknowns; one that reads no unknown, e.g. a level line between
-  two expressions, counts as implied), never one that is unsatisfied.
+  was). `unsatisfied` lists, in order, the constraints not met there and, when the solve failed,
+  those not met where the solver stopped (its least-squares compromise): the constraints in
+  conflict, both of them even when the geometry kept meets one (level and plumb on a level line).
+- `redundant` lists only constraints **shown to be implied** by the ones before them, wherever
+  the geometry goes (removing one changes no solution): one that reads no unknown (a level line
+  between two expressions, or held by `fixed`), and relations that follow from earlier ones by
+  sums — coordinates and radii equal or at fixed differences (the same coincidence again, a = b
+  and b = c give a = c), segment lengths (`distance`, `equal`), segment directions up to a half
+  turn (two level lines are parallel; a level and a plumb line are perpendicular). `dependent`
+  lists apart the constraints whose gradients are only in the span of the earlier ones' in the
+  geometry reported (among the constraints sharing unknowns), a first-order hint of local
+  over-constraint: two distances 1 from (0,0) and (2,0) meet at (1,0), but removing one lets the
+  point reach (0,1) too. Neither list ever holds a constraint not met, nor one the other holds.
 - Setting up is bounded too: an entity a `fixed` names whole is held by its id, once, however
   many times it is named.
 
@@ -794,6 +810,7 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
 
 ## Revision history
 
+- 2026-11-30: constraints after the sixth review: `Drawing::save_json` refuses a drawing past the size limit (`check_saved_size` gone); a drawing without constraints reads as before; a point on a line of no length is never met; a failed solve reports both constraints of a conflict; `redundant` only for what is shown implied, the first-order dependency apart in `SolveReport::dependent`.
 - 2026-11-30: constraints after the fifth review: the size limit holds for the saved form (`from_json` refuses a drawing that would save past it; `check_saved_size`).
 - 2026-11-30: constraints after the fourth review: parts written in the explicit form too (`=id.part`, the id escaped), so no reference changes target once read; a reference starting with `=` is always explicit.
 - 2026-11-30: constraints after the third review: an entity's id names it whole again (compatible reading), pinned as `=id` when it has a dot; `SolveReport::unchecked` from `check_constraints` (missing geometry, past the limits); a degenerate tangency retried with radii dearer than positions.
