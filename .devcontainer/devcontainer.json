@@ -5,12 +5,7 @@
   "build": { "dockerfile": "Dockerfile" },
   "remoteUser": "vscode",
   "features": {
-    "ghcr.io/devcontainers/features/rust:1": {
-      "version": "latest",
-      "profile": "minimal",
-      "targets": "wasm32-unknown-unknown",
-      "components": "rustfmt,clippy"
-    },
+    // Rust is installed by the Dockerfile: the "rust" feature asks for SYS_PTRACE.
     "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
