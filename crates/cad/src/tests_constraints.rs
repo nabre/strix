@@ -271,11 +271,15 @@ fn expression_coordinates_never_move() {
         r#"{"entities": [{"id": "e1", "type": "line", "a": ["L - L", "h"], "b": ["L", "h"]}, {"id": "e2", "type": "line", "a": ["L - L", "h - h"], "b": ["L", "h"]}],
         "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "horizontal", "on": ["e2"]}]}"#,
     );
+    let before = dr.clone();
     let errors = dr.resolve(&sheet(&["L = 2 m", "h = 1 m"]));
     assert_eq!(errors.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["c2"], "{errors:?}");
+    assert_eq!(dr, before, "not met: the geometry it had");
+    // The level one alone: met, and implied by its expressions.
+    dr.constraints.pop();
+    assert!(dr.resolve(&sheet(&["L = 2 m", "h = 1 m"])).is_empty());
     let report = dr.solve_constraints();
-    assert_eq!(report.unsatisfied, ["c2"]);
-    assert!(report.redundant.contains(&"c1".to_string()), "{report:?}");
+    assert!(report.converged && report.redundant == ["c1"], "{report:?}");
 }
 
 /// A constraint the others imply is reported redundant; the drawing still solves.

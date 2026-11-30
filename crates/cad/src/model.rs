@@ -1491,7 +1491,10 @@ impl Drawing {
     /// drawing, so `L/2 + 10` is fine); a result with a length unit converts too (`300 mm`); a
     /// plain number is drawing units; an angle is in degrees (`30°`, or a plain number of radians
     /// from a calculation). Returns the expressions that failed, with why; those keep their
-    /// last value.
+    /// last value. Then the constraints are met ([`Drawing::solve_constraints`]); if they can't
+    /// be, or a driving dimension's value didn't evaluate, the drawing keeps the geometry it had
+    /// before (the coordinates the parameters drive included) and those constraints are
+    /// returned by id.
     pub fn resolve(&mut self, ws: &Worksheet) -> Vec<(String, String)> {
         // Expressions count in their own unit when the drawing has one for them (converted from
         // centimetres or metres), their lengths then brought to the drawing's unit.
@@ -1514,11 +1517,14 @@ impl Drawing {
         // The document's step budget covers the drawing too; once it is spent, nothing more is
         // evaluated (the remaining expressions keep their last values and are reported).
         let mut spent_out = false;
-        let mut eval = |num: &mut Num, kind: NumKind| {
-            let Some(expr) = num.expr.clone() else { return };
+        // With constraints, the geometry is kept to be put back if they can't be met.
+        let kept = (!self.constraints.is_empty()).then(|| (self.entities.clone(), self.constraints.clone()));
+        // Whether the number has a value (a literal, or an expression that evaluated).
+        let mut eval = |num: &mut Num, kind: NumKind| -> bool {
+            let Some(expr) = num.expr.clone() else { return true };
             if spent_out {
                 errors.push((expr, strix_calc::CalcError::TooMuchWork.to_string()));
-                return;
+                return false;
             }
             local.scope().set_spent(ws.scope().spent());
             let result = local.eval_expr(&expr);
@@ -1534,22 +1540,43 @@ impl Drawing {
                 Value::Vector(_) => Err("a coordinate is one value, not a vector".to_string()),
             });
             match value {
-                Ok(v) => num.value = v,
-                Err(e) => errors.push((expr, e)),
+                Ok(v) => {
+                    num.value = v;
+                    true
+                }
+                Err(e) => {
+                    errors.push((expr, e));
+                    false
+                }
             }
         };
         for (num, kind) in self.nums_mut() {
             eval(num, kind);
         }
-        // Driving dimensions' values, then the geometry moved to meet the constraints; those it
-        // can't meet are reported by id (and nothing moves).
+        // Driving dimensions' values: one that didn't evaluate is never applied (its last value
+        // means nothing), so nothing is solved.
+        let mut unvalued = Vec::new();
         for c in &mut self.constraints {
-            if let Some((num, length)) = c.kind.value_mut() {
-                eval(num, if length { NumKind::Length } else { NumKind::Angle });
+            if let Some((num, length)) = c.kind.value_mut()
+                && !eval(num, if length { NumKind::Length } else { NumKind::Angle })
+            {
+                unvalued.push(c.id.clone());
             }
         }
-        let report = self.solve_constraints();
-        errors.extend(report.unsatisfied.into_iter().map(|id| (id, "constraint not met: the geometry can't satisfy it with the others".to_string())));
+        let Some((entities, constraints)) = kept else { return errors };
+        let failed: Vec<(String, String)> = if unvalued.is_empty() {
+            let report = self.solve_constraints();
+            let why = "constraint not met: the geometry can't satisfy it with the others; the drawing keeps its geometry";
+            report.unsatisfied.into_iter().map(|id| (id, why.to_string())).collect()
+        } else {
+            let why = "the constraint's value didn't evaluate: the constraints weren't solved; the drawing keeps its geometry";
+            unvalued.into_iter().map(|id| (id, why.to_string())).collect()
+        };
+        if !failed.is_empty() {
+            self.entities = entities;
+            self.constraints = constraints;
+            errors.extend(failed);
+        }
         errors
     }
 
