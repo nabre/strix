@@ -40,7 +40,8 @@ document with them isn't saved to those.
 Every statement is written with `=`; Strix works out what it means from what is known so far.
 A name is **known** when an earlier item defined it; constants (`π`, `e`, `g`) and units (`m`,
 `kN`) are known too, except that a name **alone on one side** is unknown whenever it is not a
-parameter (`m = 3 kg` defines `m` although `m` is also the metre).
+parameter (`m = 3 kg` defines `m` although `m` is also the metre). An equation waiting for its
+system keeps the values its parameters had where it was written (see *Systems of equations*).
 
 | Written | Unknowns | Meaning | Shown |
 |---|---|---|---|
@@ -129,35 +130,55 @@ z = x·y = 24 m²
 - With Result Layout on lines each unknown has a line of its own under that equation
   (`x = 6 m`, `y = 4 m`). Read back, the unit written for each value is kept
   (`⇒ x = 600 cm; y = 4 m`) and a stale value is refreshed.
-- A parameter defined between the equations is no longer an unknown: `a + b + c = 6`, `c = 3`,
-  `a − b = 1` is a system of two (`a = 2; b = 1`).
-- **Dimensions**: each unknown's is deduced from the equations (the sides of an equation and the
-  terms of a sum have one, a product's factors divide it, a power's base takes its root,
-  `sin`/`exp`/`ln` take plain numbers), across equations: `F + 2 kN/m·a = 10 kN`,
-  `F − 1 kN/m·a = 4 kN` gives `F = 6 kN; a = 2 m`. Where the equations leave a choice
-  (`F·x = 12 kN·m`, `F = 3 kN/m·x`) the dimensions written in them are tried in turn, kept when
-  every equation is homogeneous.
-- **Linear** systems (told by checking that the residuals are affine) are solved by Gaussian
-  elimination with partial pivoting, rows and columns scaled first. Equations that contradict
-  each other (`x + y = 1`, `x + y = 2`) are an error on each of them ("the equations in x, y
-  contradict each other") and define nothing; equations that are not independent
-  (`x + y = 1`, `2·x + 2·y = 2`) say so and keep waiting: one more equation completes them
-  (more equations than unknowns are fine when they agree).
+- **What an equation reads is fixed where it is written.** A waiting equation keeps the values
+  of the parameters it reads, and the user functions it calls (opened into their bodies), as
+  they were there: with `d := 10`, `x + y = d`, `d := 20`, `x − y = 2` the system is solved
+  with `d = 10` (`x = 6; y = 4`). A name with no value there that is defined before the system
+  is complete is no longer an unknown: `a + b + c = 6`, `c = 3`, `a − b = 1` is a system of two
+  (`a = 2; b = 1`).
+- **An equation of one unknown** that completes a waiting system is solved with it:
+  `x + y = 10`, `2·x = 4` shows `2·x = 4 ⇒ x = 2; y = 8`. One that doesn't complete it is
+  solved alone, as ever (`x + y + z = 6`, `x = 1` defines `x`; the system waits on for one more).
+- **An equation of names alone** (`x = y`, `a = b + c`) holds no datum: on its own it is a
+  relation written out, left as typed, but it joins equations already waiting when it shares
+  an unknown with them (`x + y = 10`, `x = y` gives `x = 5; y = 5`).
+- **Dimensions**: each unknown's is deduced from all the equations together, the exponents of
+  the base dimensions solved as linear equations (the sides of an equation and the terms of a
+  sum have one dimension, a product adds exponents, a quotient subtracts them, a power
+  multiplies them, `sin`/`exp`/`ln` take plain numbers): `F + 2 kN/m·a = 10 kN`,
+  `F − 1 kN/m·a = 4 kN` gives `F = 6 kN; a = 2 m`, and `x·y = 12 m^5`, `x/y = 3 m; x > 0`
+  gives `x = 6 m³; y = 2 m²`. Where the equations leave a choice, the dimensions written in them
+  are tried in turn; every choice is checked by evaluating the equations.
+- **Linear** systems (each side affine in the unknowns, its coefficients read from the
+  expression, so a large constant term never swallows them: `x + y = 1e20`, `x − y = 0` gives
+  `5·10^19` each) are solved by Gaussian elimination with partial pivoting, rows and columns
+  scaled first. Equations that contradict each other (`x + y = 1`, `x + y = 2`; also before the
+  system is complete, `x + y + z = 1`, `x + y + z = 2`) are an error on each of them ("the
+  equations in x, y contradict each other") and define nothing. Equations that are not
+  independent (`x + y = 1`, `2·x + 2·y = 2`) say so and keep waiting.
+- **More equations than unknowns** is an error on each equation of the system ("overdetermined:
+  3 equations for 2 unknowns…"), or "contradict each other" when they disagree: nothing is
+  defined. That is what follows two dependent equations and a third (`x + y = 1`,
+  `2·x + 2·y = 2`, `x − y = 0`): the extra equation is to be removed.
 - **Nonlinear** systems are solved by damped Newton steps (Levenberg–Marquardt) from a bounded
   set of starting points (each unknown's working unit times 1, 10, 0.1…, in a few sign
   patterns); the first solution that meets the conditions on the unknowns (`x > 0` before or
   after `;`, as for one unknown) wins, and the result is marked numeric:
-  `x² + y² = 25`, `x − y = 1; x > 0` gives `x = 4; y = 3`.
+  `x² + y² = 25`, `x − y = 1; x > 0` gives `x = 4; y = 3`. A solution where the equations do not
+  pin the unknowns down (the Jacobian, undamped, is singular: `x² + y² = 25` written twice has
+  infinitely many) is reported as not independent and defines nothing.
 - While it waits, an equation reports "pending: 2 unknowns (x, y) and 1 equation so far…";
   when the system is solved or fails, the worksheet gives the new outcome of the earlier
   equations (`Worksheet::revisions`), and at the end those still waiting are underdetermined
-  (`Worksheet::finish`; `evaluate` applies both). An equation of names alone (`x = y`,
-  `a = b + c`) holds no datum: it is a relation written out, never part of a system.
+  (`Worksheet::finish`; `evaluate` applies both).
 - **Limits** (constants in `system.rs`): at most 8 equations and 8 unknowns per system (past
-  it, "a system of equations takes at most 8 equations and 8 unknowns"), 64 equations waiting
-  in a worksheet (past it an equation with several unknowns is left as written), 24 starting
-  points and 60 Newton iterations each, and one `MAX_STEPS` budget of work for the whole solve.
-  Non-finite coefficients, poles and a singular matrix are errors, never a panic.
+  it, "a system of equations takes at most 8 equations and 8 unknowns", on every equation of
+  the system); 64 equations waiting in a worksheet (an equation that would have to wait past
+  it is left as written; one that completes a waiting system is still solved, and frees the
+  places); 4096 nodes for an equation once its user functions are opened (past it "the
+  calculation takes too many steps", and the sheet goes on); 24 starting points and 60 Newton
+  iterations each; one `MAX_STEPS` budget of work for the whole solve. Non-finite
+  coefficients, poles and a singular matrix are errors, never a panic.
 
 ## Sums, products, ranges and vectors
 
@@ -904,6 +925,7 @@ none of them.
 
 ## Revision history
 
+- 2026-11-30: put right in the review of pull request 144 (`crates/calc/src/system.rs`): a function whose calls multiply when opened is an error, not an exhausted memory; two equal nonlinear equations define nothing (they assigned one of infinitely many solutions); `x + y = 1e20`, `x − y = 0` is solved (the constant swallowed the coefficients, so it looked inconsistent); an equation of names alone (`x = y`) and one of one unknown (`2·x = 4`) complete a waiting system; a waiting equation keeps the values it was written with (a later `d := 20` changed it); dimensions settled by both equations together (`x·y = 12 m^5`, `x/y = 3 m`); `x + y + z = 1`, `x + y + z = 2` are inconsistent before the system is complete; more equations than unknowns is reported on each; a system too large is reported on all its equations; a full waiting list still lets a waiting system be completed.
 - 2026-11-30: systems of equations across regions (`crates/calc/src/system.rs`): an equation with several unknowns waits until the equations that follow complete its system, then they are solved together (linear by elimination, nonlinear by damped Newton within the conditions on the unknowns), the dimension of each unknown deduced from the equations; the values are written after the equation that completes it (`x − y = 2 m ⇒ x = 6 m; y = 4 m`, a line each with Result Layout on lines); inconsistent, dependent and oversized systems are reported on their equations without stopping the sheet. See *Systems of equations*.
 - 2026-11-25: the result of one calculation (Math › Number Display › Result, `calc.result`, `calc.resultInfo`): its unit chosen among those of its quantity and written after its `=`, its own decimal places, rounding step and direction, and back to the document's rounding.
 - 2026-11-25: after the review of the conversion fixes: a unit after `·` that makes a named quantity with the units before it (`5 kN·m`, `3 kW·h`, `4 A·h`, `2 N·s`) or is raised (`3 m·s^-1`) stays the unit whatever parameter shares its name (with `m` a mass, `kN·m` was kN times it); only one degree in a denominator is a degree's step (`p·V/(25 °C)` was divided by 25 K); the rounding step leaves data defined without a result shown alone (`α = 0.0002/K` became 0 with a step of 0.05); `F = m·g` with `m` undefined has two unknowns again (`m` was taken for the metre).
