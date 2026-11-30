@@ -244,10 +244,10 @@ impl Drawing {
         let ids = entity_ids(&self.entities);
         let entities = &self.entities;
         self.constraints.retain_mut(|c| {
-            // A whole entity written so it can only ever mean that entity.
+            // Written so it can only ever mean what it names now.
             for r in c.on.iter_mut() {
-                if let Some(e) = whole_id(&ids, r).and_then(|i| entities.get(i)) {
-                    *r = whole_ref(&e.id);
+                if let Some((e, part)) = resolve_ref(&ids, r).and_then(|(i, part)| Some((entities.get(i)?, part))) {
+                    *r = write_ref(&e.id, part.as_deref());
                 }
             }
             if let Some((v, _)) = c.kind.value_mut() {
@@ -342,33 +342,81 @@ fn shapes(entities: &[Entity], ids: &HashMap<&str, usize>, on: &[String]) -> Opt
     on.iter().map(|s| shape(entities, ids, s)).collect()
 }
 
-/// The geometry `s` names: `=id` the entity `id` whole (whatever `id` holds); an entity's id
-/// that whole; else `id.part` (split at the last dot). [`Drawing::sanitize_constraints`] writes
-/// a whole entity whose id has a dot (or starts with `=`) as `=id`, so it stays that entity: a
-/// removed one is no longer found, never read again as another entity's part.
-fn shape(entities: &[Entity], ids: &HashMap<&str, usize>, s: &str) -> Option<Shape> {
-    if let Some(i) = whole_id(ids, s) {
-        return whole(entities, i);
+/// What a reference names: an entity (its index) and the part, if not the whole.
+///
+/// Two forms. **Explicit**, starting with `=`: the entity's id with `\` and `.` escaped by a
+/// backslash, then `.part` for a part (`=e1.a` line e1's start, `=e1\.a` entity `e1.a` whole,
+/// `==l.a` the start of line `=l`). It means one entity and part whatever other entities exist.
+/// **Short**, anything else (as the contract writes it, `e1`, `e1.a`): an entity's id names it
+/// whole, else `id.part` (split at the last dot). Making the constraints safe writes every
+/// reference to a part, and to a whole entity whose id the short form could read otherwise, in
+/// the explicit form, so what a reference names never changes once read: removing its entity
+/// drops it, adding an entity whose id looks like it changes nothing.
+fn resolve_ref(ids: &HashMap<&str, usize>, s: &str) -> Option<(usize, Option<String>)> {
+    if let Some(rest) = s.strip_prefix('=') {
+        let (id, part) = explicit(rest)?;
+        return Some((*ids.get(id.as_str())?, part));
     }
-    if s.starts_with('=') {
-        return None;
+    if let Some(&i) = ids.get(s) {
+        return Some((i, None));
     }
     let (id, part) = s.rsplit_once('.')?;
-    part_shape(entities, *ids.get(id)?, part)
+    Some((*ids.get(id)?, Some(part.to_string())))
 }
 
-/// The entity a reference names whole, if it does: `=id`, or an id as it is.
-fn whole_id(ids: &HashMap<&str, usize>, s: &str) -> Option<usize> {
-    match s.strip_prefix('=') {
-        Some(id) => ids.get(id).copied(),
-        None => ids.get(s).copied(),
+/// The explicit form after its `=`: the unescaped id, and the part after the first unescaped
+/// dot. `None` for a dangling backslash.
+fn explicit(rest: &str) -> Option<(String, Option<String>)> {
+    let mut id = String::with_capacity(rest.len());
+    let mut chars = rest.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => id.push(chars.next()?.1),
+            '.' => return Some((id, Some(rest.get(i + 1..)?.to_string()))),
+            other => id.push(other),
+        }
+    }
+    Some((id, None))
+}
+
+/// How a reference to entity `id` (and `part`) is written: the short form for a whole entity
+/// whose id has no dot, doesn't start with `=` and has no backslash (it can be read no other
+/// way), the explicit form otherwise.
+fn write_ref(id: &str, part: Option<&str>) -> String {
+    match part {
+        None if !id.contains(['.', '\\']) && !id.starts_with('=') => id.to_string(),
+        _ => {
+            let mut out = String::with_capacity(id.len() + 4);
+            out.push('=');
+            for c in id.chars() {
+                if c == '.' || c == '\\' {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            if let Some(p) = part {
+                out.push('.');
+                out.push_str(p);
+            }
+            out
+        }
     }
 }
 
-/// How a reference to entity `id` whole is written: `=id` when it could be read otherwise (a
-/// dot: a part; a leading `=`), else `id`.
-fn whole_ref(id: &str) -> String {
-    if id.contains('.') || id.starts_with('=') { format!("={id}") } else { id.to_string() }
+/// The geometry reference `s` names ([`resolve_ref`]).
+fn shape(entities: &[Entity], ids: &HashMap<&str, usize>, s: &str) -> Option<Shape> {
+    match resolve_ref(ids, s)? {
+        (i, None) => whole(entities, i),
+        (i, Some(part)) => part_shape(entities, i, &part),
+    }
+}
+
+/// The entity a reference names whole, if it does.
+fn whole_id(ids: &HashMap<&str, usize>, s: &str) -> Option<usize> {
+    match resolve_ref(ids, s)? {
+        (i, None) => Some(i),
+        _ => None,
+    }
 }
 
 fn plain(i: usize, k: usize) -> PtS {

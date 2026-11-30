@@ -113,9 +113,11 @@ fn a_rectangle_follows_its_parameters() {
     let errors = dr.resolve(&sheet(&["L = 6 m", "b = 2 m"]));
     assert!(errors.is_empty(), "{errors:?}");
     assert_rectangle(&dr, 6000.0, 2000.0);
-    // The values are expressions in the JSON, evaluated in the drawing's unit.
+    // The values are expressions in the JSON, evaluated in the drawing's unit; parts are written
+    // in the explicit form (`=e1.a`), whole entities with plain ids as they are.
     let json = dr.to_json();
-    assert!(json.contains(r#"{"id":"c9","type":"distance","on":["e1.a","e1.b"],"value":"L"}"#), "{json}");
+    assert!(json.contains(r#"{"id":"c9","type":"distance","on":["=e1.a","=e1.b"],"value":"L"}"#), "{json}");
+    assert!(json.contains(r#"{"id":"c10","type":"distance","on":["e2"],"value":"b"}"#), "{json}");
     match &dr.constraints[8].kind {
         ConstraintKind::Distance { value } => assert!(near(value.value, 6000.0, 1e-9), "{value:?}"),
         other => panic!("{other:?}"),
@@ -711,21 +713,23 @@ fn fixing_a_huge_polyline_many_times_is_quick() {
 
 // ---- Second review of PR #145 ----------------------------------------------------------------
 
-/// Reviews 2.4 and 3.13: a reference that is an entity's id names that entity whole, dot or not
-/// (as it always did); otherwise `id.part`. Once read, a whole entity whose id has a dot is
-/// written `=id`, so it never turns into another entity's part when that entity is removed.
+/// Reviews 2.4, 3.13 and 4.16: in the short form (as the contract writes references) an
+/// entity's id names that entity whole, dot or not, else `id.part`. Once read, every part, and
+/// every whole entity the short form could read otherwise, is written in the explicit form (`=`,
+/// the id with `\` and `.` escaped, `.part`), so what it names never changes: removing its
+/// entity drops it, never turning it into another entity's part.
 #[test]
 fn a_reference_naming_an_id_with_a_dot_keeps_its_entity() {
     let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}, {"id": "e1.a", "type": "point", "p": [20, 30]},
         {"id": "e2", "type": "point", "p": [20, 40]}, {"id": "line.1", "type": "line", "a": [0, 50], "b": [100, 55]}],
         "constraints": [{"id": "c1", "type": "coincident", "on": ["e1.a", "e2"]}, {"id": "c2", "type": "fixed", "on": ["e2", "e1"]},
         {"id": "c3", "type": "horizontal", "on": ["line.1"]}, {"id": "c4", "type": "horizontal", "on": ["line.1.a", "line.1.b"]}]}"#);
-    assert_eq!(dr.constraints[0].on, ["=e1.a", "e2"], "the point, pinned");
-    assert_eq!(dr.constraints[2].on, ["=line.1"]);
-    assert_eq!(dr.constraints[3].on, ["line.1.a", "line.1.b"], "parts stay as they are");
+    assert_eq!(dr.constraints[0].on, [r"=e1\.a", "e2"], "the point, pinned");
+    assert_eq!(dr.constraints[2].on, [r"=line\.1"]);
+    assert_eq!(dr.constraints[3].on, [r"=line\.1.a", r"=line\.1.b"], "line.1's ends");
     let json = dr.to_json();
-    assert!(json.contains(r#""on":["=e1.a","e2"]"#), "{json}");
     assert_eq!(d(&json).to_json(), json);
+    assert_eq!(d(&json).constraints, dr.constraints);
     let report = dr.solve_constraints();
     assert!(report.converged, "{report:?}");
     // The point moved onto e2; the line didn't.
@@ -740,12 +744,46 @@ fn a_reference_naming_an_id_with_a_dot_keeps_its_entity() {
     assert!(report.converged, "{report:?}");
     assert_eq!(dr.constraints.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c2", "c3", "c4"]);
     assert_eq!(ends(&dr, "e1"), (Pt::new(0.0, 0.0), Pt::new(100.0, 10.0)));
-    // `=` comes first: `=p` is entity `p` (here missing: dropped), entity `=p` is `==p`; a
-    // plain id needs none (`=e1` is written `e1`).
+    // A reference starting with `=` is always explicit: `=p` is entity `p` (missing here:
+    // dropped), entity `=p` is `==p`; a plain id needs no `=` (`=e1` is written `e1`).
     let dr = d(r#"{"entities": [{"id": "=p", "type": "point", "p": [0, 0]}, {"id": "e1", "type": "point", "p": [1, 0]}],
         "constraints": [{"type": "fixed", "on": ["=p"]}, {"type": "fixed", "on": ["==p", "=e1"]}]}"#);
     assert_eq!(dr.constraints.len(), 1);
     assert_eq!(dr.constraints[0].on, ["==p", "e1"]);
+}
+
+/// Review 4.16: the end of a line whose id starts with `=` is named explicitly (`==l.a`), and
+/// held while the line turns about it.
+#[test]
+fn the_end_of_an_id_starting_with_equals() {
+    let mut dr = d(r#"{"entities": [{"id": "=l", "type": "line", "a": [0, 3], "b": [100, 10]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["==l.a"]}, {"id": "c2", "type": "horizontal", "on": ["==l"]}]}"#);
+    assert_eq!(dr.constraints.len(), 2);
+    assert_eq!(dr.constraints[0].on, ["==l.a"]);
+    assert!(dr.solve_constraints().converged);
+    let (a, b) = ends(&dr, "=l");
+    assert_eq!(a, Pt::new(0.0, 3.0), "held");
+    assert!(near(b.y, 3.0, 1e-6), "{b:?}");
+}
+
+/// Review 4.16: a part, once read, stays that part when an entity whose id looks like the short
+/// form is added afterwards (through the model, or the JSON written and read again).
+#[test]
+fn a_part_stays_the_part_when_a_lookalike_id_appears() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1.a"]}, {"id": "c2", "type": "horizontal", "on": ["e1"]}]}"#);
+    assert_eq!(dr.constraints[0].on, ["=e1.a"]);
+    dr.entities.push(Entity { id: "e1.a".into(), ..Entity::new(Kind::Point { p: P::new(50.0, 50.0) }) });
+    for dr in [dr.clone(), d(&dr.to_json())] {
+        let mut dr = dr;
+        assert!(dr.solve_constraints().converged);
+        assert_eq!(dr.constraints[0].on, ["=e1.a"], "still line e1's start");
+        let (a, b) = ends(&dr, "e1");
+        assert_eq!(a, Pt::new(0.0, 0.0), "held");
+        assert!(near(b.y, 0.0, 1e-6), "{b:?}");
+        let Kind::Point { p } = &dr.entities[1].kind else { panic!() };
+        assert_eq!(p.pt(), Pt::new(50.0, 50.0), "the point is free and untouched");
+    }
 }
 
 /// Review 3.14: a check never calls met what it can't check: a constraint naming geometry the
