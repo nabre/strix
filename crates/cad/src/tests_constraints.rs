@@ -740,12 +740,12 @@ fn a_reference_naming_an_id_with_a_dot_keeps_its_entity() {
     assert!(report.converged, "{report:?}");
     assert_eq!(dr.constraints.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c2", "c3", "c4"]);
     assert_eq!(ends(&dr, "e1"), (Pt::new(0.0, 0.0), Pt::new(100.0, 10.0)));
-    // `=id` names an entity whole even when its id starts with `=`.
-    let dr = d(
-        r#"{"entities": [{"id": "=p", "type": "point", "p": [0, 0]}], "constraints": [{"type": "fixed", "on": ["=p"]}, {"type": "fixed", "on": ["==p"]}]}"#,
-    );
-    assert_eq!(dr.constraints.len(), 2);
-    assert!(dr.constraints.iter().all(|c| c.on == ["==p"]), "{:?}", dr.constraints);
+    // `=` comes first: `=p` is entity `p` (here missing: dropped), entity `=p` is `==p`; a
+    // plain id needs none (`=e1` is written `e1`).
+    let dr = d(r#"{"entities": [{"id": "=p", "type": "point", "p": [0, 0]}, {"id": "e1", "type": "point", "p": [1, 0]}],
+        "constraints": [{"type": "fixed", "on": ["=p"]}, {"type": "fixed", "on": ["==p", "=e1"]}]}"#);
+    assert_eq!(dr.constraints.len(), 1);
+    assert_eq!(dr.constraints[0].on, ["==p", "e1"]);
 }
 
 /// Review 3.14: a check never calls met what it can't check: a constraint naming geometry the

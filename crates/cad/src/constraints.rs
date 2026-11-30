@@ -244,6 +244,12 @@ impl Drawing {
         let ids = entity_ids(&self.entities);
         let entities = &self.entities;
         self.constraints.retain_mut(|c| {
+            // A whole entity written so it can only ever mean that entity.
+            for r in c.on.iter_mut() {
+                if let Some(e) = whole_id(&ids, r).and_then(|i| entities.get(i)) {
+                    *r = whole_ref(&e.id);
+                }
+            }
             if let Some((v, _)) = c.kind.value_mut() {
                 v.value = if v.value.is_finite() { v.value.clamp(-MAX_COORD, MAX_COORD) } else { 0.0 };
             }
@@ -336,19 +342,33 @@ fn shapes(entities: &[Entity], ids: &HashMap<&str, usize>, on: &[String]) -> Opt
     on.iter().map(|s| shape(entities, ids, s)).collect()
 }
 
-/// The geometry `s` names, read by its form alone (never by which entities exist, so removing
-/// one never turns a reference into another): `id.part` (split at the last dot) a part, an id
-/// without a dot a whole entity. An entity whose id has a dot can't be named whole.
+/// The geometry `s` names: `=id` the entity `id` whole (whatever `id` holds); an entity's id
+/// that whole; else `id.part` (split at the last dot). [`Drawing::sanitize_constraints`] writes
+/// a whole entity whose id has a dot (or starts with `=`) as `=id`, so it stays that entity: a
+/// removed one is no longer found, never read again as another entity's part.
 fn shape(entities: &[Entity], ids: &HashMap<&str, usize>, s: &str) -> Option<Shape> {
-    match s.rsplit_once('.') {
-        Some((id, part)) => part_shape(entities, *ids.get(id)?, part),
-        None => whole(entities, *ids.get(s)?),
+    if let Some(i) = whole_id(ids, s) {
+        return whole(entities, i);
+    }
+    if s.starts_with('=') {
+        return None;
+    }
+    let (id, part) = s.rsplit_once('.')?;
+    part_shape(entities, *ids.get(id)?, part)
+}
+
+/// The entity a reference names whole, if it does: `=id`, or an id as it is.
+fn whole_id(ids: &HashMap<&str, usize>, s: &str) -> Option<usize> {
+    match s.strip_prefix('=') {
+        Some(id) => ids.get(id).copied(),
+        None => ids.get(s).copied(),
     }
 }
 
-/// The entity a reference names whole, if it does.
-fn whole_id(ids: &HashMap<&str, usize>, s: &str) -> Option<usize> {
-    if s.contains('.') { None } else { ids.get(s).copied() }
+/// How a reference to entity `id` whole is written: `=id` when it could be read otherwise (a
+/// dot: a part; a leading `=`), else `id`.
+fn whole_ref(id: &str) -> String {
+    if id.contains('.') || id.starts_with('=') { format!("={id}") } else { id.to_string() }
 }
 
 fn plain(i: usize, k: usize) -> PtS {
