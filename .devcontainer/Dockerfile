@@ -9,6 +9,20 @@ RUN apt-get update \
       jq ripgrep \
  && rm -rf /var/lib/apt/lists/*
 
+# Rust as CI uses it (stable, minimal profile + rustfmt/clippy, wasm target), installed
+# here instead of the devcontainers "rust" feature: that feature also asks for the
+# SYS_PTRACE capability and an unconfined seccomp profile, which the rooms' isolation
+# check (progetto-dev) refuses. The toolchain belongs to the room user so that
+# `rustup target add` and `cargo install` work without sudo.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable \
+          --component rustfmt,clippy --target wasm32-unknown-unknown \
+ && chown -R vscode:vscode /usr/local/rustup /usr/local/cargo \
+ && rustc --version && cargo --version
+
 # Mount points must exist with the right owner before the volumes are mounted,
 # otherwise the volumes are created owned by root.
 RUN mkdir -p /home/vscode/.claude /home/vscode/.codex /home/vscode/.gemini /opt/craft \
