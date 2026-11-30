@@ -182,8 +182,11 @@ z = x·y = 24 m²
   step still to take must be at rounding level, as at a regular root even close to singular
   (`x + y + 10⁻⁵·(x² − 1) = 2.1` keeps `x = 1`), not about 10⁻⁸, as at a double root, where
   Newton only halves the error each step. At the edge of an equation's domain, where it cannot
-  be evaluated around the solution (`sqrt(x + y − 2.1) = 0`), that cannot be told and nothing is
-  defined; when it is the only kind found the system is
+  be evaluated on both sides of the solution, the equations are read from the side where they
+  are defined, each by the steps that move it by the same amount (so a slope infinite there
+  still compares): `sqrt(x − 1) + y = 1.1`, `x + y = 2.1; x < 1.5` keeps `x = 1; y = 1.1`,
+  while `x + y = 2.1` with `sqrt(x + y − 2.1) = 0` still says the same twice and defines
+  nothing; when it is the only kind found the system is
   reported as not independent and defines nothing. `x + y = 2.1`,
   `x + y + (x − 1)²·(x − 3) = 2.1` skips the double root `(1, 1.1)` for `x = 3; y = −0.9`.
 - While it waits, an equation reports "pending: 2 unknowns (x, y) and 1 equation so far…";
@@ -944,6 +947,7 @@ none of them.
 
 ## Revision history
 
+- 2026-11-30: put right in the fourth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain the rank is read from the side where the equations are defined, so a unique root there (`sqrt(x − 1) + y = 1.1`, `x + y = 2.1; x < 1.5`) is kept and a family (`x + y = 2.1`, `sqrt(x + y − 2.1) = 0`) still defines nothing.
 - 2026-11-30: put right in the third review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system already at the limit is too large with it (it was solved alone, and a function whose calls multiply exhausted the memory there); a solution at the edge of an equation's domain is not taken for pinned down; a constant (`π`) is a datum; an element read by its subscript keeps its value when a parameter of its name comes later; a sum's variable wins over a parameter of its name the equation captured; a sum's variable renamed for an argument takes a name the operand doesn't use, and a parameter spelled like an element is not renamed with it; a regular root close to singular is kept, judged on the error of the derivatives' estimate and the Newton step still to take; relations of names alone give their places on a full waiting list to equations with data.
 - 2026-11-30: put right in the second review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system reports a function whose calls multiply (it fell back to the single solve and its memory); an equation flat at the solution (`(x + y − 2.1)² = 0`) and a double root are told singular, and a double root no longer hides a regular one; a relation of names alone waits for an equation with a datum (`x = y` before `x + y = 10`); the errors of a system an equation of one unknown has joined are its own, and it joins a system it overdetermines; element reads (`r_1`) keep their vector, and a name an equation read with a value is never its unknown; sums with constant limits count as linear; a dependent system is not put back on a full waiting list; a function's arguments stay with their parameters under a sum's variable, which is renamed when an argument reads it.
 - 2026-11-30: put right in the review of pull request 144 (`crates/calc/src/system.rs`): a function whose calls multiply when opened is an error, not an exhausted memory; two equal nonlinear equations define nothing (they assigned one of infinitely many solutions); `x + y = 1e20`, `x − y = 0` is solved (the constant swallowed the coefficients, so it looked inconsistent); an equation of names alone (`x = y`) and one of one unknown (`2·x = 4`) complete a waiting system; a waiting equation keeps the values it was written with (a later `d := 20` changed it); dimensions settled by both equations together (`x·y = 12 m^5`, `x/y = 3 m`); `x + y + z = 1`, `x + y + z = 2` are inconsistent before the system is complete; more equations than unknowns is reported on each; a system too large is reported on all its equations; a full waiting list still lets a waiting system be completed.
