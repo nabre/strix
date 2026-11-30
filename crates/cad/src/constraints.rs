@@ -795,7 +795,11 @@ struct System {
 
 struct Builder<'a> {
     entities: &'a [Entity],
+    /// Numbers a `fixed` holds: those of the parts it names…
     fixed: HashSet<Slot>,
+    /// …and every number of the entities it names whole (an arc's angles too), by entity, so a
+    /// huge polyline named many times costs one entry.
+    fixed_whole: HashSet<usize>,
     index: HashMap<Slot, usize>,
     slots: Vec<Slot>,
     x0: Vec<f64>,
@@ -812,7 +816,7 @@ impl Builder<'_> {
         let (v, expr) = self.value(s).map_or((0.0, true), |n| (n.value, n.expr.is_some()));
         let v = if v.is_finite() { v } else { 0.0 };
         self.extent = self.extent.max(v.abs());
-        if expr || self.fixed.contains(&s) {
+        if expr || self.fixed_whole.contains(&s.0) || self.fixed.contains(&s) {
             return Q::C(v);
         }
         if let Some(&i) = self.index.get(&s) {
@@ -854,6 +858,8 @@ impl Builder<'_> {
         if (bx - ax) * (py - ay) - (by - ay) * (px - ax) < 0.0 { -1.0 } else { 1.0 }
     }
 
+    /// A part a `fixed` names: its numbers held (an arc's end point is pinned instead, see
+    /// [`Builder::pins`]).
     fn mark_fixed(&mut self, s: &Shape) {
         let pt = |p: &PtS, out: &mut Vec<Slot>| {
             if let PtS::Plain(x, y) = p {
@@ -868,7 +874,9 @@ impl Builder<'_> {
                 pt(c, &mut out);
                 out.push(*r);
             }
-            Shape::Whole(i) => out.extend((0..self.entities.get(*i).map_or(0, |e| num_count(&e.kind))).map(|k| (*i, k))),
+            Shape::Whole(i) => {
+                self.fixed_whole.insert(*i);
+            }
         }
         self.fixed.extend(out);
     }
@@ -1010,10 +1018,26 @@ impl System {
             .enumerate()
             .filter_map(|(i, c)| shapes(entities, &ids, &c.on).filter(|s| fits(&c.kind, s)).map(|s| (i, c, s)))
             .collect();
-        let mut b = Builder { entities, fixed: HashSet::new(), index: HashMap::new(), slots: Vec::new(), x0: Vec::new(), extent: 0.0 };
+        let mut b = Builder {
+            entities,
+            fixed: HashSet::new(),
+            fixed_whole: HashSet::new(),
+            index: HashMap::new(),
+            slots: Vec::new(),
+            x0: Vec::new(),
+            extent: 0.0,
+        };
         for (_, c, s) in &found {
             if c.kind == ConstraintKind::Fixed {
-                s.iter().for_each(|sh| b.mark_fixed(sh));
+                for (name, sh) in c.on.iter().zip(s) {
+                    // An entity named whole is held whole, whatever its shape says.
+                    match ids.get(name.as_str()) {
+                        Some(&i) => {
+                            b.fixed_whole.insert(i);
+                        }
+                        None => b.mark_fixed(sh),
+                    }
+                }
             }
         }
         let mut eqs = Vec::new();
