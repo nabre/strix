@@ -185,9 +185,18 @@ pub struct SolveReport {
     /// couldn't meet where it stopped (so both of a level and a plumb on one line, whichever
     /// the line is now).
     pub unsatisfied: Vec<String>,
-    /// The constraints the ones before them already imply (at the solution, or where the solver
-    /// stopped): removing them changes nothing. In order.
+    /// The constraints the ones before them (or the numbers expressions and `fixed` hold)
+    /// imply, wherever the geometry goes: removing them changes no solution. Only what can be
+    /// shown is listed: the same equation again, coincidences, lengths, radii and directions
+    /// that follow from earlier ones (a = b and b = c give a = c; two level lines are
+    /// parallel). Never a constraint not met. In order.
     pub redundant: Vec<String>,
+    /// The constraints that only depend on the ones before them to first order, in the geometry
+    /// reported (their gradients in the span of the earlier ones'), but aren't shown to be
+    /// implied: removing one may let the geometry go somewhere else too (two distances from
+    /// the ends of a segment of twice that length meet at its middle; one alone allows a
+    /// circle). A hint of local over-constraint, never in `redundant` or `unsatisfied`. In order.
+    pub dependent: Vec<String>,
     /// Solver iterations spent.
     pub iterations: usize,
     /// The constraints that couldn't be checked at all: naming geometry the drawing doesn't
@@ -1206,16 +1215,40 @@ impl System {
             }
         }
         // A constraint not met is reported as such, never also as implied by the others.
-        let redundant: Vec<bool> = all_dependent.iter().zip(&bad).map(|(a, b)| a.unwrap_or(false) && !b).collect();
+        let implied = self.implied(n, tol);
+        let redundant: Vec<bool> = implied.iter().zip(&bad).map(|(i, b)| *i && !b).collect();
+        let dependent: Vec<bool> =
+            all_dependent.iter().zip(redundant.iter().zip(&bad)).map(|(a, (r, b))| a.unwrap_or(false) && !r && !b).collect();
         let ids = |flags: &[bool]| constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
         let unchecked: Vec<bool> = (0..n).map(|i| !self.checked.get(i).copied().unwrap_or(false)).collect();
         SolveReport {
             converged: !bad.contains(&true) && !unchecked.contains(&true),
             unsatisfied: ids(&bad),
             redundant: ids(&redundant),
+            dependent: ids(&dependent),
             iterations: 0,
             unchecked: ids(&unchecked),
         }
+    }
+
+    /// For each of the `n` constraints, whether the ones before it imply it ([`Implied`]): each
+    /// of its equations reads no unknown, or is a relation the earlier ones' relations give.
+    fn implied(&self, n: usize, tol: f64) -> Vec<bool> {
+        let mut out = vec![false; n];
+        let mut alg = Implied::default();
+        let mut k = 0;
+        while let Some(con) = self.eqs.get(k).map(|e| e.con) {
+            let end = self.eqs.iter().skip(k).position(|e| e.con != con).map_or(self.eqs.len(), |m| k + m);
+            let eqs = self.eqs.get(k..end).unwrap_or_default();
+            let rels: Vec<Option<Vec<Rel>>> = eqs.iter().map(|e| relations(&e.f)).collect();
+            let shown = eqs.iter().zip(&rels).all(|(e, r)| e.vars.is_empty() || r.as_ref().is_some_and(|r| r.iter().all(|r| alg.holds(r, tol))));
+            if shown && let Some(o) = out.get_mut(con) {
+                *o = true;
+            }
+            rels.iter().flatten().flatten().for_each(|r| alg.add(r));
+            k = end;
+        }
+        out
     }
 
     /// For each of the `n` constraints, whether some equation of it isn't met at `x` (or is met
@@ -1607,6 +1640,247 @@ fn cgls(rows: &[Row], b: &[f64], n: usize, lambda: f64, work: &mut usize) -> Vec
         gamma = next;
     }
     x
+}
+
+// ---- What the constraints imply ---------------------------------------------------------------
+
+/// A number of an equation, as a key: an unknown, its magnitude, a constant (by its bits).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum QKey {
+    V(usize),
+    A(usize),
+    C(u64),
+}
+
+/// A point of an equation, as a key.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum PKey {
+    P(QKey, QKey),
+    Arc(QKey, QKey, QKey, QKey),
+}
+
+fn q_key(q: Q) -> QKey {
+    match q {
+        Q::V(i) => QKey::V(i),
+        Q::A(i) => QKey::A(i),
+        // 0 and −0 are one number.
+        Q::C(c) => QKey::C(if c == 0.0 { 0 } else { c.to_bits() }),
+    }
+}
+
+fn p_key(p: Pt) -> PKey {
+    match p {
+        Pt::P(x, y) => PKey::P(q_key(x), q_key(y)),
+        Pt::Arc { cx, cy, r, ang } => PKey::Arc(q_key(cx), q_key(cy), q_key(r), q_key(ang)),
+    }
+}
+
+/// A segment, whichever way round it is named.
+fn seg_key(a: Pt, b: Pt) -> (PKey, PKey) {
+    let (a, b) = (p_key(a), p_key(b));
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+fn constant_q(q: Q) -> bool {
+    matches!(q, Q::C(_))
+}
+
+fn constant_pt(p: Pt) -> bool {
+    match p {
+        Pt::P(x, y) => constant_q(x) && constant_q(y),
+        Pt::Arc { cx, cy, r, ang } => [cx, cy, r, ang].into_iter().all(constant_q),
+    }
+}
+
+/// A quantity the algebra relates: a number, a segment's length, a segment's direction (an
+/// angle up to a half turn, as lines have no direction).
+#[derive(Clone, Copy)]
+enum Term {
+    Num(Q),
+    Len(Pt, Pt),
+    Dir(Pt, Pt),
+}
+
+/// `u − v = c` (a direction's up to a half turn).
+#[derive(Clone, Copy)]
+struct Rel {
+    u: Term,
+    v: Option<Term>,
+    c: f64,
+}
+
+/// The relations an equation's zero means, exactly (none: it means something the algebra
+/// can't relate, such as a point on a line or on a circle).
+fn relations(f: &F) -> Option<Vec<Rel>> {
+    let num = |q| Some(Term::Num(q));
+    Some(match *f {
+        F::Dx(Pt::P(px, _), Pt::P(qx, _)) => vec![Rel { u: Term::Num(qx), v: num(px), c: 0.0 }],
+        F::Dy(Pt::P(_, py), Pt::P(_, qy)) => vec![Rel { u: Term::Num(qy), v: num(py), c: 0.0 }],
+        F::Diff(a, b) => vec![Rel { u: Term::Num(a), v: num(b), c: 0.0 }],
+        F::Dir { a, b, cos, sin, .. } => vec![Rel { u: Term::Dir(a, b), v: None, c: sin.atan2(cos) }],
+        F::Turn { a, b, c, d, cos, sin, .. } => vec![Rel { u: Term::Dir(c, d), v: Some(Term::Dir(a, b)), c: sin.atan2(cos) }],
+        F::LenDiff { a, b, c, d } => vec![Rel { u: Term::Len(a, b), v: Some(Term::Len(c, d)), c: 0.0 }],
+        F::Dist { p, q, k1, r1: Q::C(r1), k2, r2: Q::C(r2) } => vec![Rel { u: Term::Len(p, q), v: None, c: k1 * r1 + k2 * r2 }],
+        _ => return None,
+    })
+}
+
+/// One family of quantities related by differences (`period`: equal up to it), as a
+/// union-find whose node 0 is the ground (the value 0): each node's value is its parent's plus
+/// its offset.
+struct Family<K> {
+    index: HashMap<K, usize>,
+    parent: Vec<usize>,
+    off: Vec<f64>,
+    period: Option<f64>,
+}
+
+impl<K: std::hash::Hash + std::cmp::Eq> Family<K> {
+    fn new(period: Option<f64>) -> Self {
+        Family { index: HashMap::new(), parent: vec![0], off: vec![0.0], period }
+    }
+
+    fn node(&mut self, k: K) -> usize {
+        let next = self.parent.len();
+        let i = *self.index.entry(k).or_insert(next);
+        if i == next {
+            self.parent.push(i);
+            self.off.push(0.0);
+        }
+        i
+    }
+
+    /// The root of `i` and `i`'s value less the root's (paths shortened on the way).
+    fn find(&mut self, i: usize) -> (usize, f64) {
+        let mut path = Vec::new();
+        let mut at = i;
+        while let Some(&up) = self.parent.get(at) {
+            if up == at || path.len() > self.parent.len() {
+                break;
+            }
+            path.push(at);
+            at = up;
+        }
+        let root = at;
+        // From the node next to the root down, each made a child of the root.
+        let mut acc = 0.0;
+        for &node in path.iter().rev() {
+            acc += self.off.get(node).copied().unwrap_or(0.0);
+            if let (Some(p), Some(o)) = (self.parent.get_mut(node), self.off.get_mut(node)) {
+                *p = root;
+                *o = acc;
+            }
+        }
+        (root, self.off.get(i).copied().filter(|_| i != root).unwrap_or(0.0))
+    }
+
+    /// `d` brought to the nearest of its equals (by the period), so a match is near zero.
+    fn wrap(&self, d: f64) -> f64 {
+        match self.period {
+            Some(p) => d - p * (d / p).round(),
+            None => d,
+        }
+    }
+
+    /// Whether `value(u) − value(v) = c` follows from what was added (within `tol`).
+    fn holds(&mut self, (u, cu): (usize, f64), (v, cv): (usize, f64), c: f64, tol: f64) -> bool {
+        let ((ru, ou), (rv, ov)) = (self.find(u), self.find(v));
+        let d = self.wrap((ou + cu) - (ov + cv) - c);
+        ru == rv && d.is_finite() && d.abs() <= tol
+    }
+
+    /// Adds `value(u) − value(v) = c` (if they are already related, nothing: never a
+    /// contradiction).
+    fn add(&mut self, (u, cu): (usize, f64), (v, cv): (usize, f64), c: f64) {
+        let ((ru, ou), (rv, ov)) = (self.find(u), self.find(v));
+        let k = c - cu + cv;
+        if ru == rv || !k.is_finite() {
+            return;
+        }
+        // value(ru) = value(u) − ou = value(v) + k − ou = value(rv) + ov + k − ou. The ground
+        // stays a root.
+        if ru == 0 {
+            if let (Some(p), Some(o)) = (self.parent.get_mut(rv), self.off.get_mut(rv)) {
+                *p = ru;
+                *o = ou - ov - k;
+            }
+        } else if let (Some(p), Some(o)) = (self.parent.get_mut(ru), self.off.get_mut(ru)) {
+            *p = rv;
+            *o = ov + k - ou;
+        }
+    }
+}
+
+/// What the constraints so far imply: numbers, lengths and directions related by differences.
+/// A relation is only ever derived from the ones given (sums along the way), so what it shows
+/// holds wherever the geometry goes.
+struct Implied {
+    nums: Family<QKey>,
+    lens: Family<(PKey, PKey)>,
+    dirs: Family<(PKey, PKey)>,
+}
+
+impl Default for Implied {
+    fn default() -> Self {
+        Implied { nums: Family::new(None), lens: Family::new(None), dirs: Family::new(Some(std::f64::consts::PI)) }
+    }
+}
+
+impl Implied {
+    /// The family of `t`, its node and a constant added to the node's value. A constant number
+    /// is the ground plus it; so is a segment between constant points (its length, its
+    /// direction, if it has one).
+    fn term(&mut self, t: Term) -> (usize, (usize, f64)) {
+        let ctx = Ctx { x: &[], vars: &[] };
+        match t {
+            Term::Num(Q::C(c)) => (0, (0, c)),
+            Term::Num(q) => (0, (self.nums.node(q_key(q)), 0.0)),
+            Term::Len(a, b) | Term::Dir(a, b) => {
+                let family = if matches!(t, Term::Len(..)) { 1 } else { 2 };
+                if constant_pt(a) && constant_pt(b) {
+                    let (dx, dy) = ctx.vec(a, b);
+                    let (l, ang) = (dx.v.hypot(dy.v), dy.v.atan2(dx.v));
+                    if family == 1 && l.is_finite() {
+                        return (1, (0, l));
+                    }
+                    if family == 2 && l > 0.0 && ang.is_finite() {
+                        return (2, (0, ang));
+                    }
+                }
+                let key = seg_key(a, b);
+                (family, (if family == 1 { self.lens.node(key) } else { self.dirs.node(key) }, 0.0))
+            }
+        }
+    }
+
+    /// Both sides of `r` in one family, else none.
+    fn sides(&mut self, r: &Rel) -> Option<(usize, (usize, f64), (usize, f64))> {
+        let (fu, u) = self.term(r.u);
+        let (fv, v) = match r.v {
+            Some(t) => self.term(t),
+            None => (fu, (0, 0.0)),
+        };
+        (fu == fv).then_some((fu, u, v))
+    }
+
+    fn holds(&mut self, r: &Rel, tol: f64) -> bool {
+        let Some((f, u, v)) = self.sides(r) else { return false };
+        match f {
+            0 => self.nums.holds(u, v, r.c, tol),
+            1 => self.lens.holds(u, v, r.c, tol),
+            // Within a billionth of a radian: the same direction, whatever the length.
+            _ => self.dirs.holds(u, v, r.c, 1e-9),
+        }
+    }
+
+    fn add(&mut self, r: &Rel) {
+        let Some((f, u, v)) = self.sides(r) else { return };
+        match f {
+            0 => self.nums.add(u, v, r.c),
+            1 => self.lens.add(u, v, r.c),
+            _ => self.dirs.add(u, v, r.c),
+        }
+    }
 }
 
 /// For each equation, whether its gradient lies in the span of the gradients of the equations

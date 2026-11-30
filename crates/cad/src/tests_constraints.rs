@@ -978,3 +978,31 @@ fn a_conflict_reports_both_constraints() {
         assert_eq!(dr, before, "{b}");
     }
 }
+
+/// Review 21: `redundant` lists only constraints the others imply. Two distances that agree to
+/// first order where the point is now but not elsewhere (removing one lets the point go to
+/// (0, 1) too) are only locally dependent: reported apart, in `dependent`.
+#[test]
+fn only_implied_constraints_are_redundant() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "point", "p": [0, 0]}, {"id": "e2", "type": "point", "p": [2, 0]}, {"id": "e3", "type": "point", "p": [1, 0]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1", "e2"]}, {"id": "c2", "type": "distance", "on": ["e3", "e1"], "value": 1},
+        {"id": "c3", "type": "distance", "on": ["e3", "e2"], "value": 1}]}"#);
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.redundant.is_empty(), "{report:?}");
+    assert_eq!(report.dependent, ["c3"], "{report:?}");
+    // The same constraint twice: the second is implied (whichever way round it names its geometry).
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 3]}, {"id": "e2", "type": "point", "p": [7, 9]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "horizontal", "on": ["e1.b", "e1.a"]},
+        {"id": "c3", "type": "distance", "on": ["e1.a", "e2"], "value": 5}, {"id": "c4", "type": "distance", "on": ["e2", "e1.a"], "value": 5}]}"#);
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.redundant == ["c2", "c4"], "{report:?}");
+    assert!(report.dependent.is_empty(), "{report:?}");
+    // Coincidences chain: a = b and b = c imply a = c; level and plumb lines are square.
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 3]}, {"id": "e2", "type": "line", "a": [101, 1], "b": [99, 50]},
+        {"id": "e3", "type": "point", "p": [100, 2]}],
+        "constraints": [{"id": "c1", "type": "coincident", "on": ["e1.b", "e3"]}, {"id": "c2", "type": "coincident", "on": ["e3", "e2.a"]},
+        {"id": "c3", "type": "coincident", "on": ["e2.a", "e1.b"]}, {"id": "c4", "type": "horizontal", "on": ["e1"]},
+        {"id": "c5", "type": "vertical", "on": ["e2"]}, {"id": "c6", "type": "perpendicular", "on": ["e2", "e1"]}]}"#);
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.redundant == ["c3", "c6"], "{report:?}");
+}
