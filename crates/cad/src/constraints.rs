@@ -28,6 +28,8 @@ pub const TOLERANCE: f64 = 1e-6;
 const MAX_REFS: usize = 64;
 /// Most multiply-adds one solve may spend on its linear algebra: a hostile drawing ends in time.
 const WORK: usize = 30_000_000;
+/// The most a direction turns in one solver step, radians (10°).
+const MAX_TURN: f64 = 10.0 * std::f64::consts::PI / 180.0;
 /// Most multiply-adds the redundancy check may spend on one group of connected constraints.
 const RANK_WORK: usize = 20_000_000;
 
@@ -207,7 +209,7 @@ impl Drawing {
         let mut bad = vec![false; self.constraints.len()];
         let mut all_dependent: Vec<Option<bool>> = vec![None; self.constraints.len()];
         for ((eq, row), dep) in sys.eqs.iter().zip(&rows).zip(&dependent) {
-            if (row.value.abs() > out.tol || !row.value.is_finite())
+            if (row.value.abs() > out.tol || !row.value.is_finite() || eq.degenerate(&out.x, out.tol))
                 && let Some(b) = bad.get_mut(eq.con)
             {
                 *b = true;
@@ -519,6 +521,30 @@ impl D {
     fn scale(self, k: f64) -> D {
         self.chain(self.v * k, k)
     }
+
+    /// `atan2(y, x)`; at the origin, zero with no slope.
+    fn atan2(y: D, x: D) -> D {
+        let r2 = x.v * x.v + y.v * y.v;
+        if !(r2 > 0.0 && r2.is_finite()) {
+            return D::c(0.0);
+        }
+        let mut g = [0.0; N];
+        g.iter_mut().zip(y.g.iter().zip(x.g)).for_each(|(o, (dy, dx))| *o = (x.v * dy - y.v * dx) / r2);
+        D { v: y.v.atan2(x.v), g }
+    }
+}
+
+/// An angle between lines (which have no direction) brought into (−90°, 90°], radians: its
+/// slope is 1 everywhere, so a line square to where it should be still turns.
+fn fold(a: D) -> D {
+    let half = std::f64::consts::FRAC_PI_2;
+    if a.v > half {
+        a + D::c(-std::f64::consts::PI)
+    } else if a.v <= -half {
+        a + D::c(std::f64::consts::PI)
+    } else {
+        a
+    }
 }
 
 impl Add for D {
@@ -605,9 +631,9 @@ enum F {
     Dx(Pt, Pt),
     /// `q.y − p.y`.
     Dy(Pt, Pt),
-    /// `scale · sin(angle(b − a) − θ)`.
+    /// `scale · (angle(b − a) − θ)`, the angle folded into (−90°, 90°].
     Dir { a: Pt, b: Pt, cos: f64, sin: f64, scale: f64 },
-    /// `scale · sin(angle(d − c) − angle(b − a) − θ)`.
+    /// `scale · (angle(d − c) − angle(b − a) − θ)`, folded likewise.
     Turn { a: Pt, b: Pt, c: Pt, d: Pt, cos: f64, sin: f64, scale: f64 },
     /// `side · (p's signed distance from line ab) − value`.
     PointLine { p: Pt, a: Pt, b: Pt, side: f64, value: Q },
@@ -670,12 +696,12 @@ impl Ctx<'_> {
             F::Dy(p, q) => self.pt(q).1 - self.pt(p).1,
             F::Dir { a, b, cos, sin, scale } => {
                 let (ux, uy) = self.vec(a, b);
-                ((uy.scale(cos) - ux.scale(sin)) / len(ux, uy)).scale(scale)
+                fold(D::atan2(uy.scale(cos) - ux.scale(sin), ux.scale(cos) + uy.scale(sin))).scale(scale)
             }
             F::Turn { a, b, c, d, cos, sin, scale } => {
                 let ((ux, uy), (vx, vy)) = (self.vec(a, b), self.vec(c, d));
                 let (cross, dot) = (ux * vy - uy * vx, ux * vx + uy * vy);
-                ((cross.scale(cos) - dot.scale(sin)) / (len(ux, uy) * len(vx, vy))).scale(scale)
+                fold(D::atan2(cross.scale(cos) - dot.scale(sin), dot.scale(cos) + cross.scale(sin))).scale(scale)
             }
             F::PointLine { p, a, b, side, value } => {
                 let ((ux, uy), (wx, wy)) = (self.vec(a, b), self.vec(a, p));
@@ -695,6 +721,22 @@ impl Ctx<'_> {
 }
 
 impl Eq {
+    /// Met only in a degenerate way that means nothing: a direction of a segment of (next to) no
+    /// length, an inner tangency of two circles on each other.
+    fn degenerate(&self, x: &[f64], tol: f64) -> bool {
+        let ctx = Ctx { x, vars: &[] };
+        let short = |a: Pt, b: Pt| {
+            let (dx, dy) = ctx.vec(a, b);
+            !(dx.v.hypot(dy.v) > tol)
+        };
+        match self.f {
+            F::Dir { a, b, .. } => short(a, b),
+            F::Turn { a, b, c, d, .. } => short(a, b) || short(c, d),
+            F::Dist { p, q, k1, k2, .. } => k1 * k2 < 0.0 && short(p, q),
+            _ => false,
+        }
+    }
+
     fn value(&self, x: &[f64]) -> f64 {
         Ctx { x, vars: &[] }.eval(&self.f).v
     }
@@ -852,8 +894,13 @@ impl Builder<'_> {
         }
     }
 
-    fn dir(&mut self, l: &Shape, deg: f64) -> F {
-        let (a, b) = self.line(l);
+    /// A line's direction, or the segment's between two points.
+    fn dir(&mut self, s: &[Shape], deg: f64) -> F {
+        let (a, b) = match s {
+            [p, q] => (self.point(p), self.point(q)),
+            [l, ..] => self.line(l),
+            [] => (Pt::P(Q::C(0.0), Q::C(0.0)), Pt::P(Q::C(0.0), Q::C(0.0))),
+        };
         let t = deg.to_radians();
         F::Dir { a, b, cos: t.cos(), sin: t.sin(), scale: self.length(a, b) }
     }
@@ -880,7 +927,9 @@ impl Builder<'_> {
         let ((p, r1), (q, r2)) = (self.circle(c1), self.circle(c2));
         let ((px, py), (qx, qy)) = (self.at(p), self.at(q));
         let (d, a, b) = ((qx - px).hypot(qy - py), self.q_at(r1), self.q_at(r2));
-        if (d - (a + b)).abs() <= (d - (a - b).abs()).abs() {
+        // Circles on each other (one centre) can only touch outside.
+        let concentric = !(d > 1e-9 * (1.0 + a.abs() + b.abs()));
+        if concentric || (d - (a + b)).abs() <= (d - (a - b).abs()).abs() {
             F::Dist { p, q, k1: 1.0, r1, k2: 1.0, r2 }
         } else {
             let s = if a >= b { 1.0 } else { -1.0 };
@@ -896,13 +945,11 @@ impl Builder<'_> {
         let first = |k: usize| s.get(k).copied().unwrap_or(Shape::Whole(usize::MAX));
         let (s0, s1) = (first(0), first(1));
         match (kind, classes.as_slice()) {
-            (ConstraintKind::Horizontal, [L]) => vec![self.dir(&s0, 0.0)],
-            (ConstraintKind::Vertical, [L]) => vec![self.dir(&s0, 90.0)],
-            (ConstraintKind::Horizontal, [P, P]) => vec![F::Dy(self.point(&s0), self.point(&s1))],
-            (ConstraintKind::Vertical, [P, P]) => vec![F::Dx(self.point(&s0), self.point(&s1))],
+            (ConstraintKind::Horizontal, [L] | [P, P]) => vec![self.dir(&s, 0.0)],
+            (ConstraintKind::Vertical, [L] | [P, P]) => vec![self.dir(&s, 90.0)],
             (ConstraintKind::Parallel, [L, L]) => vec![self.turn(&s0, &s1, 0.0)],
             (ConstraintKind::Perpendicular, [L, L]) => vec![self.turn(&s0, &s1, 90.0)],
-            (ConstraintKind::Angle { .. }, [L]) => vec![self.dir(&s0, value)],
+            (ConstraintKind::Angle { .. }, [L]) => vec![self.dir(&s, value)],
             (ConstraintKind::Angle { .. }, [L, L]) => vec![self.turn(&s0, &s1, value)],
             (ConstraintKind::Coincident, [P, P]) => {
                 let (p, q) = (self.point(&s0), self.point(&s1));
@@ -986,6 +1033,25 @@ impl System {
         TOLERANCE * (extent / 1e6).max(1.0)
     }
 
+    /// A step moves points along straight lines: a line turned far in one step would grow (a
+    /// quarter turn, by 40 %). The step is shortened so no direction turns more than
+    /// [`MAX_TURN`] (as the linear model predicts it); a large turn takes several steps.
+    fn limit_turn(&self, rows: &[Row], dx: &mut [f64]) {
+        let mut most = 0.0f64;
+        for (eq, row) in self.eqs.iter().zip(rows) {
+            let scale = match eq.f {
+                F::Dir { scale, .. } | F::Turn { scale, .. } => scale,
+                _ => continue,
+            };
+            let change: f64 = row.grad.iter().map(|&(i, g)| g * dx.get(i).copied().unwrap_or(0.0)).sum();
+            most = most.max(change.abs() / scale);
+        }
+        if most > MAX_TURN && most.is_finite() {
+            let k = MAX_TURN / most;
+            dx.iter_mut().for_each(|v| *v *= k);
+        }
+    }
+
     fn residuals(&self, x: &[f64]) -> Vec<f64> {
         self.eqs.iter().map(|e| e.value(x)).collect()
     }
@@ -1007,7 +1073,8 @@ impl System {
             let jac = rows.get_or_insert_with(|| self.eqs.iter().map(|e| e.row(&x)).collect());
             let scale = column_scale(jac, n);
             let rhs: Vec<f64> = r.iter().map(|v| -v).collect();
-            let dx = direct(jac, &rhs, n, mu * scale, &mut work).unwrap_or_else(|| cgls(jac, &rhs, n, mu * scale, &mut work));
+            let mut dx = direct(jac, &rhs, n, mu * scale, &mut work).unwrap_or_else(|| cgls(jac, &rhs, n, mu * scale, &mut work));
+            self.limit_turn(jac, &mut dx);
             let trial: Vec<f64> = x.iter().zip(&dx).map(|(a, d)| (a + d).clamp(-MAX_COORD, MAX_COORD)).collect();
             let tr = self.residuals(&trial);
             let tc = sum_sq(&tr);

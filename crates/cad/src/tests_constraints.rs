@@ -144,7 +144,7 @@ fn conflicting_constraints_leave_the_drawing_untouched() {
 fn constraints_on_missing_geometry_are_dropped() {
     let mut dr = d(r#"{"entities": [
         {"id": "e1", "type": "line", "a": [0, 0], "b": [10, 1]},
-        {"id": "e2", "type": "circle", "c": [0, 0], "r": 5},
+        {"id": "e2", "type": "circle", "c": [-5, 3], "r": 5},
         {"id": "e3", "type": "line", "a": [0, 5], "b": [10, 7]}
     ], "constraints": [
         {"id": "c1", "type": "horizontal", "on": ["e9"]},
@@ -493,4 +493,194 @@ fn the_largest_system_ends_in_time() {
     let many: Vec<String> = (0..MAX_CONSTRAINTS + 50).map(|_| r#"{"type":"horizontal","on":["e1"]}"#.to_string()).collect();
     let dr = d(&format!(r#"{{"entities":[{}],"constraints":[{}]}}"#, lines[0], many.join(",")));
     assert_eq!(dr.constraints.len(), MAX_CONSTRAINTS);
+}
+
+// ---- Review of PR #145 -----------------------------------------------------------------------
+
+fn ids_of(errors: &[(String, String)]) -> Vec<&str> {
+    errors.iter().map(|(id, _)| id.as_str()).collect()
+}
+
+/// Review 1: level and plumb never hold by collapsing the segment, in either form, and a plumb
+/// line made level turns (the error has a slope at 90°); a degenerate direction isn't level.
+#[test]
+fn level_and_plumb_never_collapse_a_segment() {
+    for on in [r#"["e1"]"#, r#"["e1.a", "e1.b"]"#] {
+        let json = format!(
+            r#"{{"entities": [{{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}}],
+            "constraints": [{{"id": "c1", "type": "horizontal", "on": {on}}}, {{"id": "c2", "type": "vertical", "on": {on}}}]}}"#
+        );
+        let mut dr = d(&json);
+        let before = dr.clone();
+        let report = dr.solve_constraints();
+        assert!(!report.converged, "{on}: {report:?}");
+        assert_eq!(report.unsatisfied, ["c1", "c2"], "{on}");
+        assert_eq!(dr, before, "{on}");
+        // Exactly plumb, made level: it turns about its middle, in steps of at most 10° (each
+        // straight step lengthens it a little: by 1/cos 10° at most).
+        let json = format!(
+            r#"{{"entities": [{{"id": "e1", "type": "line", "a": [0, 0], "b": [0, 100]}}],
+            "constraints": [{{"id": "c1", "type": "horizontal", "on": {on}}}]}}"#
+        );
+        let mut dr = d(&json);
+        let report = dr.solve_constraints();
+        assert!(report.converged, "{on}: {report:?}");
+        let (a, b) = ends(&dr, "e1");
+        assert!(near(a.y, b.y, TOLERANCE), "{on}: {a:?} {b:?}");
+        let l = length(&dr, "e1");
+        assert!((100.0..120.0).contains(&l), "{on}: {l}");
+        let mid = a.plus(b).scale(0.5);
+        assert!(mid.minus(Pt::new(0.0, 50.0)).len() < 1e-3, "{on}: about its middle, {mid:?}");
+    }
+    // A line of no length has no direction: never level.
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [5, 5], "b": [5, 5]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "parallel", "on": ["e1", "e1"]}]}"#);
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c1", "c2"], "{report:?}");
+}
+
+/// Review 2: a driving value that doesn't evaluate is never applied (as zero or anything else):
+/// the constraints aren't solved, the dimension is reported, the line stays as it was.
+#[test]
+fn a_value_that_fails_to_evaluate_blocks_the_solve() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}],
+        "constraints": [{"id": "c1", "type": "distance", "on": ["e1"], "value": "b/0"}]}"#);
+    let before = dr.clone();
+    let errors = dr.resolve(&sheet(&["b = 2 m"]));
+    assert_eq!(ids_of(&errors), ["b/0", "c1"], "{errors:?}");
+    assert_eq!(dr.entities, before.entities);
+    assert!(near(length(&dr, "e1"), 100.0, 0.0));
+}
+
+/// Review 3: when the constraints can't be met, resolving leaves the geometry as it was, the
+/// coordinates the parameters drive included (until the constraints can be met).
+#[test]
+fn a_failed_resolve_keeps_the_coordinates_it_had() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": ["W", 0], "b": [100, 10]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "vertical", "on": ["e1"]}]}"#);
+    let before = dr.clone();
+    let errors = dr.resolve(&sheet(&["W = 40 mm"]));
+    assert_eq!(ids_of(&errors), ["c1", "c2"], "{errors:?}");
+    assert_eq!(ends(&dr, "e1"), ends(&before, "e1"));
+    assert_eq!(dr, before);
+    // Met, the parameter's value is applied with the solution.
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": ["W", 0], "b": [100, 10]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}]}"#);
+    assert!(dr.resolve(&sheet(&["W = 40 mm"])).is_empty());
+    let (a, b) = ends(&dr, "e1");
+    assert!(a.x == 40.0 && near(a.y, b.y, 1e-6), "{a:?} {b:?}");
+}
+
+/// Review 4: removing an entity drops its constraints at once, so an id given again to a new
+/// entity carries none of them.
+#[test]
+fn constraints_go_with_the_entity_removed() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}]}"#);
+    dr.remove(&[0]);
+    assert!(dr.constraints.is_empty(), "{:?}", dr.constraints);
+    let id = dr.add(Entity::new(Kind::Line { a: P::new(0.0, 0.0), b: P::new(50.0, 20.0) })).unwrap();
+    assert_eq!(id, "e1", "the id is given again");
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.iterations == 0);
+    assert_eq!(ends(&dr, "e1"), (Pt::new(0.0, 0.0), Pt::new(50.0, 20.0)));
+}
+
+/// Review 5: a whole arc fixed keeps its opening (start and end angles too).
+#[test]
+fn a_fixed_arc_keeps_its_angles() {
+    let mut dr =
+        d(r#"{"entities": [{"id": "e1", "type": "arc", "c": [0, 0], "r": 10, "start": 0, "end": 180}, {"id": "e2", "type": "point", "p": [0, 10]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1", "e2"]}, {"id": "c2", "type": "coincident", "on": ["e1.a", "e2"]}]}"#);
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c2"], "{report:?}");
+    assert_eq!(dr, before);
+}
+
+/// Review 6: a negative radius is the circle the CAD draws (`|r|`): its ends where the CAD
+/// puts them.
+#[test]
+fn a_negative_radius_is_the_circle_drawn() {
+    let json = |x: f64| {
+        format!(
+            r#"{{"entities": [{{"id": "e1", "type": "arc", "c": [0, 0], "r": -10, "start": 0, "end": 90}}, {{"id": "e2", "type": "point", "p": [{x}, 0]}}],
+            "constraints": [{{"id": "c1", "type": "fixed", "on": ["e1", "e2"]}}, {{"id": "c2", "type": "coincident", "on": ["e1.a", "e2"]}}]}}"#
+        )
+    };
+    let dr = d(&json(10.0));
+    let start = outline(&dr.entities[0])[0][0];
+    assert!(start.minus(Pt::new(10.0, 0.0)).len() < 1e-9, "the CAD's start point: {start:?}");
+    assert!(d(&json(10.0)).solve_constraints().converged);
+    let report = d(&json(-10.0)).solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c2"], "{report:?}");
+    // A radius driven to 20 from −10: the circle drawn is 20 across the centre.
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "circle", "c": [0, 0], "r": -10}, {"id": "e2", "type": "circle", "c": [50, 0], "r": 5}],
+        "constraints": [{"id": "c1", "type": "radius", "on": ["e1"], "value": 20}, {"id": "c2", "type": "equal", "on": ["e1", "e2"]}, {"id": "c3", "type": "fixed", "on": ["e1.c"]}]}"#);
+    assert!(dr.solve_constraints().converged);
+    for e in &dr.entities {
+        let Kind::Circle { r, .. } = &e.kind else { panic!() };
+        assert!(near(r.value.abs(), 20.0, 1e-6), "{r:?}");
+    }
+}
+
+/// Review 7: two circles one on the other aren't tangent: fixed, the constraint isn't met; free,
+/// they move to touch.
+#[test]
+fn circles_on_each_other_are_not_tangent() {
+    let json = |fixed: bool| {
+        let fix = if fixed { r#", {"id": "c2", "type": "fixed", "on": ["e1", "e2"]}"# } else { r#", {"id": "c2", "type": "fixed", "on": ["e1"]}"# };
+        format!(
+            r#"{{"entities": [{{"id": "e1", "type": "circle", "c": [0, 0], "r": 10}}, {{"id": "e2", "type": "circle", "c": [0, 0], "r": 10}}],
+            "constraints": [{{"id": "c1", "type": "tangent", "on": ["e1", "e2"]}}{fix}]}}"#
+        )
+    };
+    let mut dr = d(&json(true));
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied == ["c1"], "{report:?}");
+    assert_eq!(dr, before);
+    let mut dr = d(&json(false));
+    assert!(dr.solve_constraints().converged);
+    let Kind::Circle { c, r } = &dr.entities[1].kind else { panic!() };
+    let gap = c.pt().len();
+    assert!(near(gap, 10.0 + r.value.abs(), 1e-6) || near(gap, (10.0 - r.value.abs()).abs(), 1e-6), "{c:?} {r:?}");
+    assert!(gap > 1e-3, "not one on the other: {c:?}");
+}
+
+/// Review 8: when the constraints can't be met, the report describes the geometry kept, and a
+/// constraint not met is never also redundant.
+#[test]
+fn a_failed_report_describes_the_geometry_kept() {
+    let mut dr = d(
+        r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}, {"id": "e2", "type": "circle", "c": [0, 50], "r": 10}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "fixed", "on": ["e2"]}, {"id": "c3", "type": "radius", "on": ["e2"], "value": 20}]}"#,
+    );
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged, "{report:?}");
+    assert_eq!(dr, before);
+    assert_eq!(report.unsatisfied, ["c1", "c3"]);
+    assert!(report.redundant.iter().all(|id| !report.unsatisfied.contains(id)), "{report:?}");
+}
+
+/// Review 9: the work of setting up `fixed` constraints is bounded too: a huge polyline named in
+/// every reference of every constraint is held once.
+#[test]
+fn fixing_a_huge_polyline_many_times_is_quick() {
+    let pts: Vec<String> = (0..MAX_VERTICES).map(|i| format!("[{i}, {}]", i % 7)).collect();
+    let refs = vec![r#""e1""#; 64].join(",");
+    let mut cs: Vec<String> = (0..MAX_CONSTRAINTS - 1).map(|_| format!(r#"{{"type": "fixed", "on": [{refs}]}}"#)).collect();
+    cs.push(r#"{"type": "horizontal", "on": ["e2"]}"#.to_string());
+    let json = format!(
+        r#"{{"entities": [{{"id": "e1", "type": "polyline", "pts": [{}]}}, {{"id": "e2", "type": "line", "a": [0, 0], "b": [10, 1]}}], "constraints": [{}]}}"#,
+        pts.join(","),
+        cs.join(",")
+    );
+    let mut dr = d(&json);
+    assert_eq!(dr.constraints.len(), MAX_CONSTRAINTS);
+    let started = std::time::Instant::now();
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
 }
