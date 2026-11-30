@@ -900,3 +900,39 @@ fn an_orphan_dimension_never_blocks_the_others() {
     assert!(near(a.y, b.y, 1e-6), "{a:?} {b:?}");
     assert_eq!(dr.constraints.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c2"]);
 }
+
+// ---- Fifth review of PR #145 -----------------------------------------------------------------
+
+/// Review 5.17: what is read can always be saved and read back. References written in the
+/// explicit form can grow (an id of backslashes, escaped again by JSON): a drawing that would be
+/// larger than the limit once saved is refused when read, with why, never accepted and then
+/// unreadable, and never cut short in silence; one within it round-trips to the same bytes.
+#[test]
+fn what_is_read_can_be_saved_and_read_back() {
+    let id = "\\".repeat(64);
+    let json_id = id.replace('\\', "\\\\");
+    let drawing = |constraints: usize| {
+        let refs = vec![format!(r#""{json_id}.a""#); 24].join(",");
+        let cs: Vec<String> = (0..constraints).map(|_| format!(r#"{{"type":"fixed","on":[{refs}]}}"#)).collect();
+        format!(r#"{{"entities":[{{"id":"{json_id}","type":"line","a":[0,0],"b":[10,0]}}],"constraints":[{}]}}"#, cs.join(","))
+    };
+    // Within the read limit as written, past it once saved: refused, saying so.
+    let big = drawing(1800);
+    assert!(big.len() <= MAX_JSON_BYTES, "{}", big.len());
+    let err = Drawing::from_json(&big).unwrap_err();
+    assert!(err.contains("once saved"), "{err}");
+    // Within it once saved: read, and saved and read back to the same bytes, every constraint
+    // kept, the references grown to the explicit form.
+    let dr = d(&drawing(600));
+    assert_eq!(dr.constraints.len(), 600);
+    assert_eq!(dr.constraints[0].on[0], format!("={}.a", id.replace('\\', "\\\\")));
+    let json = dr.to_json();
+    assert!(json.len() > drawing(600).len() && json.len() <= MAX_JSON_BYTES, "{}", json.len());
+    assert_eq!(d(&json).to_json(), json);
+    assert!(dr.check_saved_size().is_ok());
+    // A drawing grown in memory past the limit says so before it is saved.
+    let mut grown = dr.clone();
+    let more = grown.constraints[0].clone();
+    grown.constraints.extend(std::iter::repeat_n(more, 1199));
+    assert!(grown.check_saved_size().is_err());
+}

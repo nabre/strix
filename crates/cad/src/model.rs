@@ -1161,7 +1161,27 @@ impl Drawing {
         }
         let mut d: Drawing = serde_json::from_str(text).map_err(|e| format!("not a drawing: {e}"))?;
         d.sanitize();
+        // What is read can always be saved and read back: the canonical form can be larger than
+        // what was read (references to parts written explicitly, numbers in full), so the limit
+        // holds for what would be saved. Past it, refused, never cut short in silence.
+        d.check_saved_size()?;
         Ok(d)
+    }
+
+    /// Whether the drawing, saved ([`Drawing::to_json`]), is within [`MAX_JSON_BYTES`] and so
+    /// reads back; else why not. Check before saving a drawing that grew in memory.
+    pub fn check_saved_size(&self) -> Result<(), String> {
+        let mut safe = self.clone();
+        safe.sanitize();
+        let size = serde_json::to_vec(&safe).map_or(usize::MAX, |v| v.len());
+        if size > MAX_JSON_BYTES {
+            return Err(format!(
+                "a drawing is at most {} MB once saved; this one would be {:.1} MB",
+                MAX_JSON_BYTES >> 20,
+                size as f64 / (1 << 20) as f64
+            ));
+        }
+        Ok(())
     }
 
     /// The canonical JSON: the same drawing always gives the same bytes, and they always read
