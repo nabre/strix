@@ -1035,7 +1035,7 @@ pub fn same_quantity(a: &str, b: &str) -> bool {
 /// the value's decimal sign; `None` when it isn't a number in `from` or can't be written in `to`.
 pub fn convert_value(value: &str, from: &str, to: &str) -> Option<String> {
     let comma = value.contains(',') && !value.contains('.');
-    let opts = strix_calc::Options { decimal_comma: comma, digits: 12, count: strix_calc::Count::Significant, zeros: false, ..strix_calc::Options::default() };
+    let opts = strix_calc::Options { decimal_comma: comma, digits: 15, count: strix_calc::Count::Significant, zeros: false, ..strix_calc::Options::default() };
     let ws = strix_calc::Worksheet::new(opts);
     let q = ws.eval_expr(&format!("{value} {from}").trim().to_string()).ok()?;
     if !matches!(q, strix_calc::Value::Scalar(_)) {
