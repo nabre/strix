@@ -16,6 +16,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod blocks;
+mod constraints;
 mod dim_parts;
 mod dims;
 mod edit;
@@ -47,6 +48,8 @@ mod tests_blocks;
 #[cfg(test)]
 mod tests_coherence;
 #[cfg(test)]
+mod tests_constraints;
+#[cfg(test)]
 mod tests_dims;
 #[cfg(test)]
 mod tests_fuzz;
@@ -62,6 +65,7 @@ mod tests_styles;
 mod tests_underlay;
 
 pub use blocks::{Block, BlockInfo, Insert, MAX_BLOCKS};
+pub use constraints::{Constraint, ConstraintKind, MAX_CONSTRAINTS, MAX_ITERATIONS, SolveReport, TOLERANCE};
 pub use dim_parts::DimParts;
 pub use edit::{Grip, SnapKind, Snaps, dim_offset, outline};
 pub use geom::{Pt, bulge_points};

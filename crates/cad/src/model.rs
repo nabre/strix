@@ -1031,6 +1031,10 @@ pub struct Drawing {
     /// The blocks' insertions: which group of entities is which block, inserted where.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<crate::Insert>,
+    /// Geometric constraints and driving dimensions ([`crate::Constraint`]), met when the
+    /// drawing is resolved ([`Drawing::solve_constraints`]).
+    #[serde(deserialize_with = "crate::constraints::read_list", skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<crate::Constraint>,
     /// Texts' widths as an editor measured them with its fonts ([`crate::TextWidths`]); never
     /// saved, never compared.
     #[serde(skip)]
@@ -1082,6 +1086,7 @@ impl Default for Drawing {
             underlay: None,
             blocks: Vec::new(),
             inserts: Vec::new(),
+            constraints: Vec::new(),
             text_widths: crate::TextWidths::default(),
             under_source: crate::UnderSource::default(),
         }
@@ -1278,6 +1283,7 @@ impl Drawing {
             n.value = if n.value.is_finite() { n.value.clamp(-MAX_COORD, MAX_COORD) } else { 0.0 };
         }
         self.sanitize_blocks();
+        self.sanitize_constraints();
     }
 
     /// Named styles: at most [`MAX_STYLES`] of each, names cut, unique, never empty or Standard;
@@ -1395,6 +1401,7 @@ impl Drawing {
             for r in &mut self.inserts {
                 r.at = r.at.map(|v| v * k);
             }
+            self.scale_constraint_lengths(k);
         }
         self.unit = unit;
         if self.input == Some(unit) {
@@ -1507,11 +1514,11 @@ impl Drawing {
         // The document's step budget covers the drawing too; once it is spent, nothing more is
         // evaluated (the remaining expressions keep their last values and are reported).
         let mut spent_out = false;
-        for (num, kind) in self.nums_mut() {
-            let Some(expr) = num.expr.clone() else { continue };
+        let mut eval = |num: &mut Num, kind: NumKind| {
+            let Some(expr) = num.expr.clone() else { return };
             if spent_out {
                 errors.push((expr, strix_calc::CalcError::TooMuchWork.to_string()));
-                continue;
+                return;
             }
             local.scope().set_spent(ws.scope().spent());
             let result = local.eval_expr(&expr);
@@ -1530,7 +1537,19 @@ impl Drawing {
                 Ok(v) => num.value = v,
                 Err(e) => errors.push((expr, e)),
             }
+        };
+        for (num, kind) in self.nums_mut() {
+            eval(num, kind);
         }
+        // Driving dimensions' values, then the geometry moved to meet the constraints; those it
+        // can't meet are reported by id (and nothing moves).
+        for c in &mut self.constraints {
+            if let Some((num, length)) = c.kind.value_mut() {
+                eval(num, if length { NumKind::Length } else { NumKind::Angle });
+            }
+        }
+        let report = self.solve_constraints();
+        errors.extend(report.unsatisfied.into_iter().map(|id| (id, "constraint not met: the geometry can't satisfy it with the others".to_string())));
         errors
     }
 

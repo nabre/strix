@@ -1,0 +1,496 @@
+//! Geometric constraints and driving dimensions: the model, its JSON and the solver.
+
+use strix_calc::{Options, Worksheet};
+
+use crate::*;
+
+fn sheet(statements: &[&str]) -> Worksheet {
+    let mut ws = Worksheet::new(Options::default());
+    for s in statements {
+        ws.eval_statement(s);
+    }
+    ws
+}
+
+fn d(json: &str) -> Drawing {
+    Drawing::from_json(json).unwrap()
+}
+
+/// A line's ends.
+fn ends(d: &Drawing, id: &str) -> (Pt, Pt) {
+    match &d.entities.iter().find(|e| e.id == id).unwrap().kind {
+        Kind::Line { a, b } => (a.pt(), b.pt()),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn length(d: &Drawing, id: &str) -> f64 {
+    let (a, b) = ends(d, id);
+    b.minus(a).len()
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+/// Criterion 1: a nearly level line made level moves as little as it can.
+#[test]
+fn a_horizontal_line_levels_with_the_least_movement() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 2]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}]}"#);
+    let before = length(&dr, "e1");
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    assert!(report.unsatisfied.is_empty() && report.redundant.is_empty(), "{report:?}");
+    assert!(report.iterations >= 1 && report.iterations < 20, "{report:?}");
+    let (a, b) = ends(&dr, "e1");
+    assert!(near(a.y, b.y, TOLERANCE), "{a:?} {b:?}");
+    // Turned about its middle: both ends move by about 1, the length stays within a hair.
+    assert!(near(a.y, 1.0, 0.05) && near(b.y, 1.0, 0.05), "{a:?} {b:?}");
+    assert!(near(length(&dr, "e1"), before, 0.05), "{} vs {before}", length(&dr, "e1"));
+    // Solving again changes nothing.
+    let saved = dr.to_json();
+    let again = dr.solve_constraints();
+    assert!(again.converged && again.iterations == 0, "{again:?}");
+    assert_eq!(dr.to_json(), saved);
+}
+
+fn rectangle() -> Drawing {
+    // A rough rectangle, a mm drawing; its sides driven by L and b.
+    d(r#"{"unit": "mm", "entities": [
+        {"id": "e1", "type": "line", "a": [0, 0], "b": [4000, 30]},
+        {"id": "e2", "type": "line", "a": [4010, 20], "b": [3990, 1800]},
+        {"id": "e3", "type": "line", "a": [4000, 1810], "b": [-20, 1790]},
+        {"id": "e4", "type": "line", "a": [10, 1800], "b": [5, -10]}
+    ], "constraints": [
+        {"id": "c1", "type": "coincident", "on": ["e1.b", "e2.a"]},
+        {"id": "c2", "type": "coincident", "on": ["e2.b", "e3.a"]},
+        {"id": "c3", "type": "coincident", "on": ["e3.b", "e4.a"]},
+        {"id": "c4", "type": "coincident", "on": ["e4.b", "e1.a"]},
+        {"id": "c5", "type": "horizontal", "on": ["e1"]},
+        {"id": "c6", "type": "horizontal", "on": ["e3"]},
+        {"id": "c7", "type": "vertical", "on": ["e2"]},
+        {"id": "c8", "type": "vertical", "on": ["e4"]},
+        {"id": "c9", "type": "distance", "on": ["e1.a", "e1.b"], "value": "L"},
+        {"id": "c10", "type": "distance", "on": ["e2"], "value": "b"}
+    ]}"#)
+}
+
+fn assert_rectangle(dr: &Drawing, w: f64, h: f64) {
+    for (id, size) in [("e1", w), ("e2", h), ("e3", w), ("e4", h)] {
+        assert!(near(length(dr, id), size, 1e-5), "{id}: {} not {size}", length(dr, id));
+    }
+    let (a1, b1) = ends(dr, "e1");
+    let (a2, b2) = ends(dr, "e2");
+    let (a3, b3) = ends(dr, "e3");
+    let (a4, b4) = ends(dr, "e4");
+    for (p, q) in [(b1, a2), (b2, a3), (b3, a4), (b4, a1)] {
+        assert!(p.minus(q).len() < 1e-5, "{p:?} {q:?}");
+    }
+    assert!(near(a1.y, b1.y, 1e-5) && near(a3.y, b3.y, 1e-5) && near(a2.x, b2.x, 1e-5) && near(a4.x, b4.x, 1e-5));
+}
+
+/// Criterion 2: a rectangle follows its parameters, and follows them again when they change.
+#[test]
+fn a_rectangle_follows_its_parameters() {
+    let mut dr = rectangle();
+    let errors = dr.resolve(&sheet(&["L = 4.5 m", "b = 2 m"]));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_rectangle(&dr, 4500.0, 2000.0);
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.iterations == 0 && report.redundant.is_empty(), "{report:?}");
+    // L changes: resolved again, the rectangle grows.
+    let errors = dr.resolve(&sheet(&["L = 6 m", "b = 2 m"]));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_rectangle(&dr, 6000.0, 2000.0);
+    // The values are expressions in the JSON, evaluated in the drawing's unit.
+    let json = dr.to_json();
+    assert!(json.contains(r#"{"id":"c9","type":"distance","on":["e1.a","e1.b"],"value":"L"}"#), "{json}");
+    match &dr.constraints[8].kind {
+        ConstraintKind::Distance { value } => assert!(near(value.value, 6000.0, 1e-9), "{value:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Criterion 3: constraints in conflict leave the drawing as it was and say which they are.
+#[test]
+fn conflicting_constraints_leave_the_drawing_untouched() {
+    let json = r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 10]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "vertical", "on": ["e1"]}]}"#;
+    let mut dr = d(json);
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged, "{report:?}");
+    assert_eq!(report.unsatisfied, ["c1", "c2"]);
+    assert!(report.iterations <= MAX_ITERATIONS);
+    assert_eq!(dr, before);
+    // Resolving reports them with the expressions' errors.
+    let errors = dr.resolve(&sheet(&[]));
+    assert_eq!(errors.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["c1", "c2"], "{errors:?}");
+    assert_eq!(dr, before);
+    // A length held with an angle that can't both be: the same.
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1.a"]}, {"id": "c2", "type": "distance", "on": ["e1"], "value": 50},
+        {"id": "c3", "type": "coincident", "on": ["e1.b", "e1.a"]}]}"#);
+    let before = dr.clone();
+    let report = dr.solve_constraints();
+    assert!(!report.converged && report.unsatisfied.contains(&"c2".to_string()), "{report:?}");
+    assert_eq!(dr, before);
+}
+
+/// Criterion 4: a constraint naming geometry the drawing doesn't have is dropped on reading;
+/// removing an entity drops the constraints that name it.
+#[test]
+fn constraints_on_missing_geometry_are_dropped() {
+    let mut dr = d(r#"{"entities": [
+        {"id": "e1", "type": "line", "a": [0, 0], "b": [10, 1]},
+        {"id": "e2", "type": "circle", "c": [0, 0], "r": 5},
+        {"id": "e3", "type": "line", "a": [0, 5], "b": [10, 7]}
+    ], "constraints": [
+        {"id": "c1", "type": "horizontal", "on": ["e9"]},
+        {"id": "c2", "type": "horizontal", "on": ["e1.z"]},
+        {"id": "c3", "type": "radius", "on": ["e1"], "value": 4},
+        {"id": "c4", "type": "radius", "on": ["e2"]},
+        {"id": "c5", "type": "frobnicate", "on": ["e1"]},
+        {"id": "c6", "type": "parallel", "on": ["e1"]},
+        {"id": "c7", "type": "horizontal", "on": ["e2.c", "e1.a"]},
+        {"id": "c8", "type": "parallel", "on": ["e1", "e3"]},
+        {"id": 5, "type": "fixed", "on": ["e1"]},
+        "junk",
+        {"id": "c9", "type": "tangent", "on": ["e3", "e2"]}
+    ]}"#);
+    let ids: Vec<&str> = dr.constraints.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["c7", "c8", "c9"]);
+    // Removing e3 drops c8 and c9 (those naming it), when the drawing is next made safe, saved
+    // or solved.
+    let e3 = dr.entities.iter().position(|e| e.id == "e3").unwrap();
+    dr.remove(&[e3]);
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    assert_eq!(dr.constraints.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c7"]);
+    let json = dr.to_json();
+    assert!(!json.contains("e3"), "{json}");
+    // Removing everything: no constraints left, none written.
+    dr.remove(&[0, 1]);
+    assert!(!dr.to_json().contains("constraints"));
+    // Not a list: none.
+    assert!(d(r#"{"constraints": {"a": 1}}"#).constraints.is_empty());
+    assert!(d(r#"{"constraints": 7}"#).constraints.is_empty());
+}
+
+/// Criterion 5: the JSON is canonical with constraints, and without them as it was.
+#[test]
+fn the_json_stays_canonical() {
+    let plain = r#"{"unit":"mm","scale":50.0,"layers":[{"name":"0","color":[0,0,0],"width":0.35,"dash":"solid","visible":true}],"entities":[{"id":"e1","type":"line","a":[0.0,0.0],"b":["L",0.0]}],"padding":2.0}"#;
+    assert_eq!(d(plain).to_json(), plain);
+    let mut dr = rectangle();
+    dr.resolve(&sheet(&["L = 4.5 m", "b = 2 m"]));
+    let once = dr.to_json();
+    let mut back = d(&once);
+    assert_eq!(back.to_json(), once);
+    // Read back, expressions are evaluated again when the drawing is resolved.
+    back.resolve(&sheet(&["L = 4.5 m", "b = 2 m"]));
+    assert_eq!(back.constraints, dr.constraints);
+    assert_eq!(back.to_json(), once);
+    // Keys in their order, value only where there is one; ids given where missing or taken.
+    let dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [10, 0]}],
+        "constraints": [{"on": ["e1"], "type": "horizontal", "value": 3}, {"id": "c1", "value": 12.5, "on": ["e1"], "type": "distance"},
+        {"id": "c1", "type": "angle", "on": ["e1"], "value": "α"}]}"#);
+    let json = dr.to_json();
+    assert!(
+        json.ends_with(
+            r#""constraints":[{"id":"c2","type":"horizontal","on":["e1"]},{"id":"c1","type":"distance","on":["e1"],"value":12.5},{"id":"c3","type":"angle","on":["e1"],"value":"α"}]}"#
+        ),
+        "{json}"
+    );
+    assert_eq!(d(&json).to_json(), json);
+}
+
+/// The other kinds each do what they say.
+#[test]
+fn each_kind_holds_its_geometry() {
+    let mut dr = d(r#"{"entities": [
+        {"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]},
+        {"id": "e2", "type": "line", "a": [0, 10], "b": [90, 25]},
+        {"id": "e3", "type": "line", "a": [50, -10], "b": [60, 40]},
+        {"id": "e4", "type": "circle", "c": [50, 60], "r": 12},
+        {"id": "e5", "type": "circle", "c": [100, 60], "r": 20},
+        {"id": "e6", "type": "point", "p": [30, 3]},
+        {"id": "e7", "type": "line", "a": [0, -30], "b": [40, -20]}
+    ], "constraints": [
+        {"id": "c1", "type": "fixed", "on": ["e1"]},
+        {"id": "c2", "type": "parallel", "on": ["e1", "e2"]},
+        {"id": "c3", "type": "perpendicular", "on": ["e1", "e3"]},
+        {"id": "c4", "type": "tangent", "on": ["e2", "e4"]},
+        {"id": "c5", "type": "tangent", "on": ["e4", "e5"]},
+        {"id": "c6", "type": "equal", "on": ["e4", "e5"]},
+        {"id": "c7", "type": "radius", "on": ["e4"], "value": 15},
+        {"id": "c8", "type": "coincident", "on": ["e6", "e1"]},
+        {"id": "c9", "type": "angle", "on": ["e1", "e7"], "value": 30},
+        {"id": "c10", "type": "distance", "on": ["e2.a", "e1"], "value": 12}
+    ]}"#);
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    // e1 never moved.
+    assert_eq!(ends(&dr, "e1"), (Pt::new(0.0, 0.0), Pt::new(100.0, 0.0)));
+    let (a2, b2) = ends(&dr, "e2");
+    assert!(near(a2.y, b2.y, 1e-6) && near(a2.y, 12.0, 1e-6), "{a2:?} {b2:?}");
+    let (a3, b3) = ends(&dr, "e3");
+    assert!(near(a3.x, b3.x, 1e-6), "{a3:?} {b3:?}");
+    let circle = |id: &str| match &dr.entities.iter().find(|e| e.id == id).unwrap().kind {
+        Kind::Circle { c, r } => (c.pt(), r.value),
+        other => panic!("{other:?}"),
+    };
+    let ((c4, r4), (c5, r5)) = (circle("e4"), circle("e5"));
+    assert!(near(r4, 15.0, 1e-6) && near(r5, 15.0, 1e-6));
+    assert!(near(c4.y - 12.0, 15.0, 1e-6), "tangent to e2 (y = 12): {c4:?}");
+    assert!(near(c4.minus(c5).len(), 30.0, 1e-6), "touching outside: {c4:?} {c5:?}");
+    match &dr.entities[5].kind {
+        Kind::Point { p } => assert!(near(p.1.value, 0.0, 1e-6), "{p:?}"),
+        other => panic!("{other:?}"),
+    }
+    let (a7, b7) = ends(&dr, "e7");
+    let turn = (b7.y - a7.y).atan2(b7.x - a7.x).to_degrees();
+    assert!(near(turn.rem_euclid(180.0), 30.0, 1e-6), "{turn}");
+}
+
+/// Coordinates that are expressions are driven by the calculations: the solver moves the rest.
+#[test]
+fn expression_coordinates_never_move() {
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": ["L", 5]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}]}"#);
+    assert!(dr.resolve(&sheet(&["L = 2 m"])).is_empty());
+    let (a, b) = ends(&dr, "e1");
+    assert_eq!(b.x, 2000.0);
+    assert!(near(a.y, b.y, 1e-6) && a.x.abs() < 1.0, "{a:?} {b:?}");
+    let Kind::Line { b, .. } = &dr.entities[0].kind else { panic!() };
+    assert_eq!(b.0.expr.as_deref(), Some("L"));
+    // Every coordinate an expression: nothing can move, so a level line is implied (redundant)
+    // and a sloping one can't be made level.
+    let mut dr = d(
+        r#"{"entities": [{"id": "e1", "type": "line", "a": ["L - L", "h"], "b": ["L", "h"]}, {"id": "e2", "type": "line", "a": ["L - L", "h - h"], "b": ["L", "h"]}],
+        "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2", "type": "horizontal", "on": ["e2"]}]}"#,
+    );
+    let errors = dr.resolve(&sheet(&["L = 2 m", "h = 1 m"]));
+    assert_eq!(errors.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["c2"], "{errors:?}");
+    let report = dr.solve_constraints();
+    assert_eq!(report.unsatisfied, ["c2"]);
+    assert!(report.redundant.contains(&"c1".to_string()), "{report:?}");
+}
+
+/// A constraint the others imply is reported redundant; the drawing still solves.
+#[test]
+fn a_redundant_constraint_is_reported() {
+    let mut dr = d(r#"{"entities": [
+        {"id": "e1", "type": "line", "a": [0, 0], "b": [100, 3]},
+        {"id": "e2", "type": "line", "a": [0, 50], "b": [100, 48]}
+    ], "constraints": [
+        {"id": "c1", "type": "horizontal", "on": ["e1"]},
+        {"id": "c2", "type": "horizontal", "on": ["e2"]},
+        {"id": "c3", "type": "parallel", "on": ["e1", "e2"]}
+    ]}"#);
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    assert_eq!(report.redundant, ["c3"]);
+}
+
+/// Polyline vertices and segments, arc ends and centres, text and dimension points.
+#[test]
+fn parts_of_polylines_arcs_and_annotations() {
+    let mut dr = d(r#"{"entities": [
+        {"id": "e1", "type": "polyline", "closed": true, "pts": [[0, 0], [50, 2], [48, 30], [-1, 29]]},
+        {"id": "e2", "type": "arc", "c": [0, 0], "r": 10, "start": 0, "end": 90},
+        {"id": "e3", "type": "line", "a": [12, 1], "b": [30, 5]},
+        {"id": "e4", "type": "text", "p": [5, 5], "value": "x"},
+        {"id": "e5", "type": "dim", "a": [1, 1], "b": [40, 3]}
+    ], "constraints": [
+        {"id": "c1", "type": "fixed", "on": ["e1.0"]},
+        {"id": "c2", "type": "horizontal", "on": ["e1.s0"]},
+        {"id": "c3", "type": "vertical", "on": ["e1.s1"]},
+        {"id": "c4", "type": "horizontal", "on": ["e1.s2"]},
+        {"id": "c5", "type": "vertical", "on": ["e1.s3"]},
+        {"id": "c6", "type": "coincident", "on": ["e2.a", "e3.a"]},
+        {"id": "c7", "type": "fixed", "on": ["e2.c"]},
+        {"id": "c8", "type": "coincident", "on": ["e4.p", "e1.2"]},
+        {"id": "c9", "type": "coincident", "on": ["e5.a", "e1.0"]},
+        {"id": "c10", "type": "coincident", "on": ["e5.b", "e1.1"]}
+    ]}"#);
+    let report = dr.solve_constraints();
+    assert!(report.converged, "{report:?}");
+    let Kind::Polyline { pts, .. } = &dr.entities[0].kind else { panic!() };
+    let p: Vec<Pt> = pts.iter().map(P::pt).collect();
+    assert_eq!(p[0], Pt::new(0.0, 0.0));
+    assert!(near(p[0].y, p[1].y, 1e-6) && near(p[1].x, p[2].x, 1e-6) && near(p[2].y, p[3].y, 1e-6) && near(p[3].x, p[0].x, 1e-6), "{p:?}");
+    let Kind::Arc { c, r, start, .. } = &dr.entities[1].kind else { panic!() };
+    assert_eq!(c.pt(), Pt::new(0.0, 0.0));
+    let start_pt = Pt::new(r.value * start.value.to_radians().cos(), r.value * start.value.to_radians().sin());
+    assert!(start_pt.minus(ends(&dr, "e3").0).len() < 1e-6, "{start_pt:?}");
+    let Kind::Text { p: tp, .. } = &dr.entities[3].kind else { panic!() };
+    assert!(tp.pt().minus(p[2]).len() < 1e-6);
+    // A fixed arc end stays where it is.
+    let mut dr = d(r#"{"entities": [{"id": "e1", "type": "arc", "c": [0, 0], "r": 10, "start": 0, "end": 90}],
+        "constraints": [{"id": "c1", "type": "fixed", "on": ["e1.b"]}, {"id": "c2", "type": "radius", "on": ["e1"], "value": 20}]}"#);
+    assert!(dr.solve_constraints().converged);
+    let Kind::Arc { c, r, end, .. } = &dr.entities[0].kind else { panic!() };
+    let end_pt = Pt::new(c.0.value + r.value * end.value.to_radians().cos(), c.1.value + r.value * end.value.to_radians().sin());
+    assert!(near(r.value, 20.0, 1e-6) && end_pt.minus(Pt::new(0.0, 10.0)).len() < 1e-6, "{end_pt:?}");
+    // A segment past the polyline's end, a vertex out of range: dropped.
+    let dr = d(r#"{"entities": [{"id": "e1", "type": "polyline", "pts": [[0, 0], [5, 1]]}],
+        "constraints": [{"type": "horizontal", "on": ["e1.s1"]}, {"type": "fixed", "on": ["e1.2"]}, {"type": "fixed", "on": ["e1.+1"]}, {"type": "horizontal", "on": ["e1.s0"]}]}"#);
+    assert_eq!(dr.constraints.len(), 1);
+}
+
+/// Changing the drawing's unit converts literal distances with the geometry.
+#[test]
+fn literal_distances_follow_the_unit() {
+    let mut dr = d(r#"{"unit": "m", "entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [2, 0]}],
+        "constraints": [{"id": "c1", "type": "distance", "on": ["e1"], "value": 2}, {"id": "c2", "type": "distance", "on": ["e1.a", "e1.b"], "value": "L"}]}"#);
+    dr.to_mm();
+    assert!(matches!(&dr.constraints[0].kind, ConstraintKind::Distance { value } if value.value == 2000.0));
+    assert!(dr.resolve(&sheet(&["L = 2 m"])).is_empty());
+    assert!(near(length(&dr, "e1"), 2000.0, 1e-6));
+}
+
+/// Criterion 6: junk constraints and values never panic, and the solver ends within its limits.
+#[test]
+fn junk_constraints_never_panic() {
+    struct R(u64);
+    impl R {
+        fn n(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn u(&mut self, k: usize) -> usize {
+            (self.n() % k.max(1) as u64) as usize
+        }
+        fn f(&mut self) -> String {
+            match self.u(9) {
+                0 => "0".into(),
+                1 => "1e15".into(),
+                2 => "-1e-12".into(),
+                3 => r#""L""#.into(),
+                4 => r#""b/0""#.into(),
+                5 => r#""""#.into(),
+                _ => format!("{}", self.u(20000) as f64 / 100.0 - 50.0),
+            }
+        }
+    }
+    let kinds =
+        ["horizontal", "vertical", "parallel", "perpendicular", "coincident", "tangent", "equal", "fixed", "distance", "radius", "angle", "x"];
+    let parts = ["", ".a", ".b", ".c", ".p", ".0", ".1", ".s0", ".s1", ".s9", ".", ".é"];
+    let ws = sheet(&["L = 4.5 m", "b = 2 m"]);
+    let seeds: u64 = std::env::var("CAD_FUZZ").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    for seed in 1..=seeds {
+        let mut r = R(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        let n = 1 + r.u(8);
+        let mut es = Vec::new();
+        // The references each entity offers, by class: point, line, circle.
+        let mut pool: [Vec<String>; 3] = Default::default();
+        for i in 1..=n {
+            let p = |r: &mut R| format!("[{}, {}]", r.f(), r.f());
+            let kind = r.u(6);
+            let e = match kind {
+                0 => format!(r#"{{"id":"e{i}","type":"line","a":{},"b":{}}}"#, p(&mut r), p(&mut r)),
+                1 => format!(r#"{{"id":"e{i}","type":"circle","c":{},"r":{}}}"#, p(&mut r), r.f()),
+                2 => format!(r#"{{"id":"e{i}","type":"arc","c":{},"r":{},"start":{},"end":{}}}"#, p(&mut r), r.f(), r.f(), r.f()),
+                3 => format!(r#"{{"id":"e{i}","type":"polyline","closed":{},"pts":[{},{},{}]}}"#, r.u(2) == 0, p(&mut r), p(&mut r), p(&mut r)),
+                4 => format!(r#"{{"id":"e{i}","type":"point","p":{}}}"#, p(&mut r)),
+                _ => format!(r#"{{"id":"e{i}","type":"text","p":{},"value":"t"}}"#, p(&mut r)),
+            };
+            let (points, lines, circles): (&[&str], &[&str], &[&str]) = match kind {
+                0 => (&[".a", ".b"], &[""], &[]),
+                1 => (&[".c"], &[], &[""]),
+                2 => (&[".a", ".b", ".c"], &[], &[""]),
+                3 => (&[".0", ".1", ".2"], &[".s0", ".s1"], &[]),
+                4 => (&["", ".p"], &[], &[]),
+                _ => (&[".p"], &[], &[]),
+            };
+            for (k, parts) in [points, lines, circles].into_iter().enumerate() {
+                pool[k].extend(parts.iter().map(|part| format!("e{i}{part}")));
+            }
+            es.push(e);
+        }
+        let mut cs = Vec::new();
+        for _ in 0..1 + r.u(16) {
+            let kind = kinds[r.u(kinds.len())];
+            let on: Vec<String> = if r.u(4) == 0 {
+                (0..1 + r.u(3)).map(|_| format!("e{}{}", 1 + r.u(n + 1), parts[r.u(parts.len())])).collect()
+            } else {
+                // Classes the kind takes (0 point, 1 line, 2 circle), each from the pool.
+                let sigs: &[&[usize]] = match kind {
+                    "horizontal" | "vertical" => &[&[1], &[0, 0]],
+                    "parallel" | "perpendicular" => &[&[1, 1]],
+                    "coincident" => &[&[0, 0], &[0, 1], &[2, 0]],
+                    "tangent" => &[&[1, 2], &[2, 2]],
+                    "equal" => &[&[1, 1], &[2, 2]],
+                    "distance" => &[&[0, 0], &[1, 0], &[1]],
+                    "radius" => &[&[2]],
+                    "angle" => &[&[1], &[1, 1]],
+                    _ => &[&[0], &[1, 2, 0]],
+                };
+                let sig = sigs[r.u(sigs.len())];
+                sig.iter().filter(|&&k| !pool[k].is_empty()).map(|&k| pool[k][r.u(pool[k].len())].clone()).collect()
+            };
+            let on: Vec<String> = on.iter().map(|o| format!(r#""{o}""#)).collect();
+            let value = if r.u(8) == 0 { String::new() } else { format!(r#","value":{}"#, r.f()) };
+            cs.push(format!(r#"{{"type":"{kind}","on":[{}]{value}}}"#, on.join(",")));
+        }
+        let json = format!(r#"{{"entities":[{}],"constraints":[{}]}}"#, es.join(","), cs.join(","));
+        let Ok(mut dr) = Drawing::from_json(&json) else { continue };
+        let before = dr.clone();
+        let report = dr.solve_constraints();
+        assert!(report.iterations <= MAX_ITERATIONS, "seed {seed}");
+        if !report.converged {
+            assert_eq!(dr.entities, before.entities, "seed {seed}: untouched when not met");
+        }
+        let _ = dr.resolve(&ws);
+        let j = dr.to_json();
+        assert_eq!(d(&j).to_json(), j, "seed {seed}");
+        let _ = dr.render(None);
+    }
+}
+
+/// The most constraints a drawing keeps, all on one chain of lines: solved (or given up on)
+/// within the work limit.
+#[test]
+fn the_largest_system_ends_in_time() {
+    let n = 700;
+    let lines: Vec<String> =
+        (0..n).map(|i| format!(r#"{{"id":"e{}","type":"line","a":[{}, {}],"b":[{}, {}]}}"#, i + 1, i * 10, i % 3, i * 10 + 9, (i + 1) % 5)).collect();
+    let mut cs = Vec::new();
+    for i in 1..n {
+        cs.push(format!(r#"{{"type":"coincident","on":["e{}.b","e{}.a"]}}"#, i, i + 1));
+        cs.push(format!(r#"{{"type":"distance","on":["e{i}"],"value":10}}"#));
+        cs.push(format!(r#"{{"type":"{}","on":["e{i}"]}}"#, if i % 2 == 0 { "horizontal" } else { "angle\",\"value\":\"30" }));
+    }
+    let json = format!(r#"{{"entities":[{}],"constraints":[{}]}}"#, lines.join(","), cs.join(","));
+    let mut dr = d(&json);
+    assert!(dr.constraints.len() >= 2000 - 3 && dr.constraints.len() <= MAX_CONSTRAINTS, "{}", dr.constraints.len());
+    let started = std::time::Instant::now();
+    let report = dr.solve_constraints();
+    assert!(report.converged && report.iterations <= MAX_ITERATIONS, "{report:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+    // (The first 666 lines: the constraints past the limit were dropped.)
+    for i in (2..600).step_by(2) {
+        assert!(near(length(&dr, &format!("e{i}")), 10.0, 1e-5));
+        let (a, b) = ends(&dr, &format!("e{i}"));
+        assert!(near(a.y, b.y, 1e-5));
+    }
+    // Every line's start on one point: rows all coupled, too dense to factor within the limit
+    // (conjugate gradients take over); still ends in time.
+    let star: Vec<String> = (2..=n)
+        .map(|i| format!(r#"{{"type":"coincident","on":["e{i}.a","e1.a"]}}"#))
+        .chain((2..=n).map(|i| format!(r#"{{"type":"parallel","on":["e{i}","e1"]}}"#)))
+        .collect();
+    let mut dr = d(&format!(r#"{{"entities":[{}],"constraints":[{}]}}"#, lines.join(","), star.join(",")));
+    let started = std::time::Instant::now();
+    let report = dr.solve_constraints();
+    assert!(report.iterations <= MAX_ITERATIONS, "{report:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+    // Over the limit: the rest are dropped on reading.
+    let many: Vec<String> = (0..MAX_CONSTRAINTS + 50).map(|_| r#"{"type":"horizontal","on":["e1"]}"#.to_string()).collect();
+    let dr = d(&format!(r#"{{"entities":[{}],"constraints":[{}]}}"#, lines[0], many.join(",")));
+    assert_eq!(dr.constraints.len(), MAX_CONSTRAINTS);
+}
