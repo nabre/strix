@@ -1161,10 +1161,13 @@ impl Drawing {
         }
         let mut d: Drawing = serde_json::from_str(text).map_err(|e| format!("not a drawing: {e}"))?;
         d.sanitize();
-        // What is read can always be saved and read back: the canonical form can be larger than
-        // what was read (references to parts written explicitly, numbers in full), so the limit
-        // holds for what would be saved. Past it, refused, never cut short in silence.
-        d.save_json()?;
+        // A drawing with constraints read can always be saved and read back: their canonical
+        // form can be larger than what was read (references written explicitly), so the limit
+        // holds for what would be saved. Past it, refused, never cut short in silence. One
+        // without constraints reads as it always did; its save says if it is past the limit.
+        if !d.constraints.is_empty() {
+            d.save_json()?;
+        }
         Ok(d)
     }
 

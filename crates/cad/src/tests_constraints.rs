@@ -955,6 +955,28 @@ fn saving_a_drawing_grown_past_the_limit_fails() {
     assert_eq!(d(&json).to_json(), json);
 }
 
+/// Review 18: a drawing without constraints reads as it did before them, even when its
+/// canonical form is larger than what was read (coordinates in exponent notation written in
+/// full); the save says it is past the limit. With constraints, the limit holds on reading
+/// (review 17: what is read with constraints saves and reads back).
+#[test]
+fn a_drawing_without_constraints_reads_as_before() {
+    let pts = vec!["[1e-5,1e-5]"; MAX_VERTICES].join(",");
+    let line = format!(r#"{{"type":"polyline","pts":[{pts}]}}"#);
+    let entities = vec![line; 51].join(",");
+    let json = format!(r#"{{"entities":[{entities}]}}"#);
+    assert!(json.len() <= MAX_JSON_BYTES && json.len() > 6_000_000, "{}", json.len());
+    let dr = d(&json);
+    assert_eq!(dr.entities.len(), 51);
+    assert!(dr.to_json().len() > MAX_JSON_BYTES, "{}", dr.to_json().len());
+    let err = dr.save_json().unwrap_err();
+    assert!(err.contains("once saved"), "{err}");
+    // The same with a constraint: refused on reading, saying why.
+    let with = format!(r#"{{"entities":[{entities}],"constraints":[{{"type":"fixed","on":["e1"]}}]}}"#);
+    let err = Drawing::from_json(&with).unwrap_err();
+    assert!(err.contains("once saved"), "{err}");
+}
+
 /// Review 19: a line of no length has no direction, so no point lies on it: a coincidence or a
 /// distance from it is reported, never taken as met, and the drawing stays as it was.
 #[test]
