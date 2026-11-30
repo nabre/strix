@@ -48,6 +48,20 @@ pub(crate) fn mode_of(q: &Value) -> &str {
     if t == "choice" && q["trueFalse"].as_bool() == Some(true) { "trueFalse" } else { t }
 }
 
+/// What a question's settings follow (pure, tested): [`mode_of`]'s type, `problem` for a
+/// problem's question, and `trueFalseOptions` for True and False written as options on lines of
+/// their own (`inline` false): a true or false question for its type, which shuffles and takes
+/// notes per option like any multiple choice.
+fn panel_mode(q: &Value, quiz: bool) -> &str {
+    if !quiz || q["type"] == "problem" {
+        return "problem";
+    }
+    match mode_of(q) {
+        "trueFalse" if q["inline"].as_bool() == Some(false) => "trueFalseOptions",
+        m => m,
+    }
+}
+
 fn mode_name(id: &str) -> String {
     QUESTION_MODES.iter().find(|(m, _)| *m == id).map_or_else(|| id.to_string(), |(_, l)| tl!(l).to_string())
 }
@@ -172,7 +186,7 @@ fn inset(text_at: f32, avail: f32, room: f32) -> f32 {
 }
 
 /// What the student does and what the corrected copy shows for a question of type `mode`
-/// ([`mode_of`]'s, or `problem`), written at the top of its settings; `squared`: its answer space
+/// ([`panel_mode`]'s), written at the top of its settings; `squared`: its answer space
 /// is squared (a calculation's and a drawing's say so only then).
 fn mode_help(mode: &str, squared: bool) -> &'static str {
     match mode {
@@ -181,6 +195,7 @@ fn mode_help(mode: &str, squared: bool) -> &'static str {
             "The student ticks the options' boxes; the corrected copy ticks the correct ones. Write the options in the exercise, one per line under the question."
         }
         "trueFalse" => "The student ticks True or False on the statement's line; the corrected copy ticks the right one.",
+        "trueFalseOptions" => "The student ticks True or False among the options under the statement; the corrected copy ticks the right one.",
         "calc" if !squared => {
             "The student works it out in the blank answer space and writes the result on the answer line; the corrected copy shows your working and its result, calculated with the exercise's data."
         }
@@ -264,9 +279,9 @@ fn question(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, quiz: 
                 ui.add_space(inset(text_at, ui.available_width(), LABEL_W + FIELD_W + 8.0));
                 ui.vertical(|ui| {
                     ui.set_max_width(LABEL_W + FIELD_W + 12.0);
-                    let mode = if quiz { mode_of(q) } else { "problem" };
+                    let mode = panel_mode(q, quiz);
                     crate::pane_kit::note(ui, tl!(mode_help(mode, q["grid"].as_bool().unwrap_or(true))));
-                    details(app, ui, ex, k, q);
+                    details(app, ui, ex, k, q, mode);
                 });
             });
             ui.add_space(4.0);
@@ -353,14 +368,15 @@ fn pair_of(line: &str) -> Option<(&str, &str)> {
     line.split_once(PAIR_SIGN).or_else(|| line.split_once('=')).map(|(a, b)| (a.trim(), b.trim()))
 }
 
-/// The sections a question of type `mode` ([`mode_of`]'s, or `problem`) has under its row, in
-/// order (pure, tested): only what that type uses.
+/// The sections a question of type `mode` ([`panel_mode`]'s) has under its row, in order (pure,
+/// tested): only what that type uses.
 fn sections(mode: &str) -> &'static [&'static str] {
     match mode {
         "problem" => &["Result"],
         "calc" => &["Result", "Answer Space"],
-        "choice" => &["Correct Options"],
+        "choice" => &["Correct Options", "Options"],
         "trueFalse" => &["Correct Answer"],
+        "trueFalseOptions" => &["Correct Answer", "Options"],
         "drawing" => &["Drawing", "Answer Space"],
         "matching" => &["Pairs"],
         "cloze" => &[],
@@ -369,15 +385,15 @@ fn sections(mode: &str) -> &'static [&'static str] {
     }
 }
 
-/// What a question's type has, under its row.
-fn details(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value) {
+/// What a question's type has, under its row; `mode` is [`panel_mode`]'s.
+fn details(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, mode: &str) {
     let set = |app: &mut WordApp, params: Value| set_question(app, ex, k, params);
-    let mode = if q["type"] == "problem" { "problem" } else { mode_of(q) };
     for section in sections(mode) {
         match *section {
             "Result" => calc_settings(app, ui, ex, k, q, &set),
             "Answer Space" => space_settings(app, ui, ex, k, q, &set),
-            "Correct Options" => choice_settings(app, ui, ex, k, q, &set),
+            "Correct Options" => choice_settings(app, ui, q, &set),
+            "Options" => options_settings(app, ui, ex, k, q, &set),
             "Correct Answer" => true_false_settings(app, ui, q, &set),
             "Drawing" => drawing_settings(app, ui, q),
             "Pairs" => {
@@ -628,10 +644,14 @@ fn true_false_settings(app: &mut WordApp, ui: &mut Ui, q: &Value, set: &dyn Fn(&
     });
 }
 
-/// A multiple choice: the correct options, their order per variant, the notes on each.
-fn choice_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, set: &dyn Fn(&mut WordApp, Value)) {
-    let choices: Vec<String> =
-        q["choices"].as_array().map(|a| a.iter().map(|c| c.as_str().unwrap_or_default().to_string()).collect()).unwrap_or_default();
+/// The options of a question written one per line under it.
+fn choices_of(q: &Value) -> Vec<String> {
+    q["choices"].as_array().map(|a| a.iter().map(|c| c.as_str().unwrap_or_default().to_string()).collect()).unwrap_or_default()
+}
+
+/// A multiple choice: the correct options (more than one can be).
+fn choice_settings(app: &mut WordApp, ui: &mut Ui, q: &Value, set: &dyn Fn(&mut WordApp, Value)) {
+    let choices = choices_of(q);
     let correct: Vec<String> = q["correct"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).unwrap_or_default();
     sub(ui, tl!("Correct Options"));
     if choices.is_empty() {
@@ -651,6 +671,12 @@ fn choice_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value,
             set(app, json!({"correct": want}));
         }
     }
+}
+
+/// Options written one per line under the question (a multiple choice's, or True and False as
+/// options of their own): their order per variant, the teacher's notes on each.
+fn options_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, set: &dyn Fn(&mut WordApp, Value)) {
+    let choices = choices_of(q);
     sub(ui, tl!("Options"));
     let mut shuf = q["shuffleChoices"].as_bool().unwrap_or(false);
     if ui
@@ -789,8 +815,10 @@ mod tests {
         assert_eq!(super::sections("worked"), ["Answer Space"]);
         assert_eq!(super::sections("calc"), ["Result", "Answer Space"]);
         assert_eq!(super::sections("drawing"), ["Drawing", "Answer Space"]);
-        assert_eq!(super::sections("choice"), ["Correct Options"]);
+        assert_eq!(super::sections("choice"), ["Correct Options", "Options"]);
         assert_eq!(super::sections("trueFalse"), ["Correct Answer"]);
+        // Found in review: True and False written as options of their own shuffle and take notes.
+        assert_eq!(super::sections("trueFalseOptions"), ["Correct Answer", "Options"]);
         assert_eq!(super::sections("matching"), ["Pairs"]);
         assert!(super::sections("cloze").is_empty());
         assert_eq!(super::sections("problem"), ["Result"]);
@@ -799,6 +827,7 @@ mod tests {
             assert!(!helps[..k].contains(h), "{h}: every type explains itself");
         }
         assert_ne!(super::mode_help("problem", true), super::mode_help("open", true));
+        assert_ne!(super::mode_help("trueFalseOptions", true), super::mode_help("trueFalse", true));
         // Found in review: a calculation or drawing with a blank space said it was squared.
         for mode in ["calc", "drawing"] {
             assert!(super::mode_help(mode, true).contains("squared"));
@@ -855,6 +884,44 @@ mod tests {
             state(h.state_mut())["questions"][0]["choices"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
         assert_eq!(pick(&mut h, &names[1]), json!(["B"]));
         assert_eq!(pick(&mut h, &names[0]), json!(["A"]), "the other answer is no longer right");
+    }
+
+    /// Found in review (card 3): True and False written as options on lines of their own are a
+    /// true or false question for its type, yet they shuffle and keep notes per option like any
+    /// multiple choice; their settings offer both, a statement answered on its line neither.
+    #[test]
+    fn true_false_options_on_their_own_lines_keep_shuffle_and_notes() {
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Intro")), crate::Services::default());
+        app.run(
+            "exercise.insert",
+            json!({"kind": "choice", "questions": [
+                {"text": "Il ferro è un metallo?", "choices": ["Vero", "Falso"], "correct": 1},
+                {"text": "L'aria è un solido.", "type": "trueFalse", "correct": 2}
+            ]}),
+        )
+        .unwrap();
+        let state = |app: &mut WordApp| app.session.run("exercise.questions", &json!({})).unwrap();
+        let st = state(&mut app);
+        assert_eq!(super::mode_of(&st["questions"][0]), "trueFalse", "{st}");
+        assert_eq!(super::panel_mode(&st["questions"][0], true), "trueFalseOptions", "{st}");
+        assert_eq!(super::panel_mode(&st["questions"][1], true), "trueFalse", "{st}");
+        let ex = st["exercise"].as_u64().unwrap();
+        let mut h =
+            egui_kittest::Harness::builder().with_size(egui::vec2(600.0, 900.0)).build_ui_state(|ui, app: &mut WordApp| super::pane(app, ui), app);
+        h.run_steps(3);
+        // The statement answered on its line: neither.
+        h.ctx.data_mut(|d| d.insert_temp(super::open_id(ex, 1), true));
+        h.run_steps(3);
+        assert!(h.query_by_label(tl!("Shuffle options per variant")).is_none(), "a statement on its line is never shuffled");
+        assert!(h.query_by_label(tl!("Teacher notes per option")).is_none());
+        h.ctx.data_mut(|d| d.insert_temp(super::open_id(ex, 1), false));
+        // The options on their own lines: both, and the shuffling is set from here.
+        h.ctx.data_mut(|d| d.insert_temp(super::open_id(ex, 0), true));
+        h.run_steps(3);
+        assert!(h.query_by_label(tl!("Teacher notes per option")).is_some());
+        h.get_by_label(tl!("Shuffle options per variant")).click();
+        h.run_steps(3);
+        assert_eq!(state(h.state_mut())["questions"][0]["shuffleChoices"], true);
     }
 
     #[test]
