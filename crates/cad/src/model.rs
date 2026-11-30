@@ -1031,6 +1031,10 @@ pub struct Drawing {
     /// The blocks' insertions: which group of entities is which block, inserted where.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inserts: Vec<crate::Insert>,
+    /// Geometric constraints and driving dimensions ([`crate::Constraint`]), met when the
+    /// drawing is resolved ([`Drawing::solve_constraints`]).
+    #[serde(deserialize_with = "crate::constraints::read_list", skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<crate::Constraint>,
     /// Texts' widths as an editor measured them with its fonts ([`crate::TextWidths`]); never
     /// saved, never compared.
     #[serde(skip)]
@@ -1082,6 +1086,7 @@ impl Default for Drawing {
             underlay: None,
             blocks: Vec::new(),
             inserts: Vec::new(),
+            constraints: Vec::new(),
             text_widths: crate::TextWidths::default(),
             under_source: crate::UnderSource::default(),
         }
@@ -1156,12 +1161,38 @@ impl Drawing {
         }
         let mut d: Drawing = serde_json::from_str(text).map_err(|e| format!("not a drawing: {e}"))?;
         d.sanitize();
+        // A drawing with constraints read can always be saved and read back: their canonical
+        // form can be larger than what was read (references written explicitly), so the limit
+        // holds for what would be saved. Past it, refused, never cut short in silence. One
+        // without constraints reads as it always did; its save says if it is past the limit.
+        if !d.constraints.is_empty() {
+            d.save_json()?;
+        }
         Ok(d)
     }
 
-    /// The canonical JSON: the same drawing always gives the same bytes, and they always read
-    /// back. It is written made safe first: a number an edit left non-finite would be written
-    /// `null`, and the saved drawing would no longer open.
+    /// The canonical JSON ([`Drawing::to_json`]) if it is within [`MAX_JSON_BYTES`], and so
+    /// reads back; else why not, and nothing to write. Saving goes through this: a drawing that
+    /// grew in memory past the limit is refused before it replaces the one saved.
+    pub fn save_json(&self) -> Result<String, String> {
+        let json = self.to_json();
+        if json.is_empty() {
+            return Err("the drawing can't be written".to_string());
+        }
+        if json.len() > MAX_JSON_BYTES {
+            return Err(format!(
+                "a drawing is at most {} MB once saved; this one would be {:.1} MB",
+                MAX_JSON_BYTES >> 20,
+                json.len() as f64 / (1 << 20) as f64
+            ));
+        }
+        Ok(json)
+    }
+
+    /// The canonical JSON: the same drawing always gives the same bytes. It is written made
+    /// safe first: a number an edit left non-finite would be written `null`, and the saved
+    /// drawing would no longer open. Bytes past [`MAX_JSON_BYTES`] don't read back: to save,
+    /// use [`Drawing::save_json`], which refuses them.
     pub fn to_json(&self) -> String {
         let mut safe = self.clone();
         safe.sanitize();
@@ -1278,6 +1309,7 @@ impl Drawing {
             n.value = if n.value.is_finite() { n.value.clamp(-MAX_COORD, MAX_COORD) } else { 0.0 };
         }
         self.sanitize_blocks();
+        self.sanitize_constraints();
     }
 
     /// Named styles: at most [`MAX_STYLES`] of each, names cut, unique, never empty or Standard;
@@ -1395,6 +1427,7 @@ impl Drawing {
             for r in &mut self.inserts {
                 r.at = r.at.map(|v| v * k);
             }
+            self.scale_constraint_lengths(k);
         }
         self.unit = unit;
         if self.input == Some(unit) {
@@ -1418,6 +1451,8 @@ impl Drawing {
     /// safe once: each one's id, `None` for those past the limit (left out). Ids are looked up
     /// in a set, so adding many is linear, not quadratic.
     pub(crate) fn add_all(&mut self, es: Vec<Entity>) -> Vec<Option<String>> {
+        // Constraints left naming a removed entity go before its id can be given again.
+        self.sanitize_constraints();
         let mut taken: std::collections::HashSet<String> = self.entities.iter().map(|e| e.id.clone()).collect();
         let mut out = Vec::with_capacity(es.len());
         for mut e in es {
@@ -1484,7 +1519,10 @@ impl Drawing {
     /// drawing, so `L/2 + 10` is fine); a result with a length unit converts too (`300 mm`); a
     /// plain number is drawing units; an angle is in degrees (`30°`, or a plain number of radians
     /// from a calculation). Returns the expressions that failed, with why; those keep their
-    /// last value.
+    /// last value. Then the constraints are met ([`Drawing::solve_constraints`]); if they can't
+    /// be, or a driving dimension's value didn't evaluate, the drawing keeps the geometry it had
+    /// before (the coordinates the parameters drive included) and those constraints are
+    /// returned by id.
     pub fn resolve(&mut self, ws: &Worksheet) -> Vec<(String, String)> {
         // Expressions count in their own unit when the drawing has one for them (converted from
         // centimetres or metres), their lengths then brought to the drawing's unit.
@@ -1507,11 +1545,17 @@ impl Drawing {
         // The document's step budget covers the drawing too; once it is spent, nothing more is
         // evaluated (the remaining expressions keep their last values and are reported).
         let mut spent_out = false;
-        for (num, kind) in self.nums_mut() {
-            let Some(expr) = num.expr.clone() else { continue };
+        // Only constraints on geometry the drawing has are evaluated (one left naming a removed
+        // entity goes first), and with them the geometry is kept to be put back if they can't
+        // be met.
+        self.sanitize_constraints();
+        let kept = (!self.constraints.is_empty()).then(|| (self.entities.clone(), self.constraints.clone()));
+        // Whether the number has a value (a literal, or an expression that evaluated).
+        let mut eval = |num: &mut Num, kind: NumKind| -> bool {
+            let Some(expr) = num.expr.clone() else { return true };
             if spent_out {
                 errors.push((expr, strix_calc::CalcError::TooMuchWork.to_string()));
-                continue;
+                return false;
             }
             local.scope().set_spent(ws.scope().spent());
             let result = local.eval_expr(&expr);
@@ -1527,9 +1571,49 @@ impl Drawing {
                 Value::Vector(_) => Err("a coordinate is one value, not a vector".to_string()),
             });
             match value {
-                Ok(v) => num.value = v,
-                Err(e) => errors.push((expr, e)),
+                Ok(v) => {
+                    num.value = v;
+                    true
+                }
+                Err(e) => {
+                    errors.push((expr, e));
+                    false
+                }
             }
+        };
+        for (num, kind) in self.nums_mut() {
+            eval(num, kind);
+        }
+        // Driving dimensions' values: one that didn't evaluate is never applied (its last value
+        // means nothing), so nothing is solved.
+        let mut unvalued = Vec::new();
+        for c in &mut self.constraints {
+            if let Some((num, length)) = c.kind.value_mut()
+                && !eval(num, if length { NumKind::Length } else { NumKind::Angle })
+            {
+                unvalued.push(c.id.clone());
+            }
+        }
+        let Some((entities, constraints)) = kept else { return errors };
+        // Why it failed with the new values, then what isn't met in the geometry kept (checked
+        // once it is back, without moving it): two lists, told apart by their messages.
+        let skip = unvalued.clone();
+        let failed: Vec<(String, String)> = if unvalued.is_empty() {
+            let report = self.solve_constraints();
+            let why = "constraint can't be met with the new values; the drawing keeps the geometry it had";
+            report.unsatisfied.into_iter().map(|id| (id, why.to_string())).collect()
+        } else {
+            let why = "the constraint's value didn't evaluate, so nothing was solved with the new values; the drawing keeps the geometry it had";
+            unvalued.into_iter().map(|id| (id, why.to_string())).collect()
+        };
+        if !failed.is_empty() {
+            self.entities = entities;
+            self.constraints = constraints;
+            errors.extend(failed);
+            // (A value that didn't evaluate has no meaning to check against.)
+            let why = "constraint not met in the geometry kept";
+            let kept = self.check_constraints().unsatisfied.into_iter().filter(|id| !skip.contains(id));
+            errors.extend(kept.map(|id| (id, why.to_string())));
         }
         errors
     }
