@@ -90,11 +90,23 @@ pub fn split_value_unit(rhs: &str) -> (String, String) {
     }
     let head = rhs.get(..cut).unwrap_or(rhs);
     // Trailing operators and spaces belong to the unit (`50 /s`), never to the number.
-    let value = head.trim_end_matches([' ', '\u{a0}', '\u{2009}', '\u{202f}', '*', '·', '×', '/', '^', '(']);
+    let mut value = head.trim_end_matches([' ', '\u{a0}', '\u{2009}', '\u{202f}', '*', '·', '×', '/', '^', '(']);
+    // A reciprocal unit starts with its own 1 (`2 1/cm³`): the 1 after a space before the `/`
+    // is the unit's, never the number's last digit.
+    if rhs.get(value.len()..).is_some_and(|u| u.starts_with('/'))
+        && let Some(number) = value.strip_suffix('1')
+        && number.ends_with(char::is_whitespace)
+        && !number.trim().is_empty()
+    {
+        value = number.trim_end();
+    }
     let unit = rhs.get(value.len()..).unwrap_or_default().trim();
     let balanced = value.matches('(').count() == value.matches(')').count();
-    // A unit starts with a letter (`m`, `µm`, `Ω`) or a sign of its own (`°C`, `%`, `/s`).
-    let unit_ok = unit.is_empty() || unit.chars().next().is_some_and(|c| c.is_alphabetic() || matches!(c, '°' | '%' | '‰' | '/' | '\''));
+    // A unit starts with a letter (`m`, `µm`, `Ω`), a sign of its own (`°C`, `%`, `/s`) or is a
+    // reciprocal (`1/s`).
+    let unit_ok = unit.is_empty()
+        || unit.starts_with("1/")
+        || unit.chars().next().is_some_and(|c| c.is_alphabetic() || matches!(c, '°' | '%' | '‰' | '/' | '\''));
     if value.is_empty() || !balanced || !unit_ok {
         return whole();
     }
@@ -352,6 +364,13 @@ mod tests {
         assert_eq!(split_value_unit("2*a"), ("2*a".into(), String::new()));
         assert_eq!(split_value_unit("π"), ("π".into(), String::new()));
         assert_eq!(split_value_unit("(1 + 2"), ("(1 + 2".into(), String::new()));
+        // A reciprocal unit starts with its 1, never the number's last digit.
+        assert_eq!(split_value_unit("2 1/cm³"), ("2".into(), "1/cm³".into()));
+        assert_eq!(split_value_unit("2·10^3 1/s"), ("2·10^3".into(), "1/s".into()));
+        assert_eq!(split_value_unit("1,5\u{a0}1/m"), ("1,5".into(), "1/m".into()));
+        assert_eq!(split_value_unit("50 /s"), ("50".into(), "/s".into()));
+        assert_eq!(split_value_unit("21/s"), ("21".into(), "/s".into()));
+        assert_eq!(d("n = 2 1/m³").unit, "1/m³");
         assert_eq!(d("h"), Datum { symbol: "h".into(), ..Datum::default() });
         // The panel's equation has no description: a colon stays in the symbol.
         assert_eq!(parse_datum("a:b = 1", false).unwrap().symbol, "a:b");

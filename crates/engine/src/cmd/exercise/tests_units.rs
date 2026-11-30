@@ -156,6 +156,25 @@ fn a_unit_of_another_quantity_never_touches_the_other_variants() {
     assert!(!s.run("exercise.check", &json!({})).unwrap().to_string().contains("data_units_conflict"));
 }
 
+/// A reciprocal unit written whole (`n = 2 1/cm³`, in the Data pane or on the page) is a unit
+/// of the same quantity: the value is converted, never read as `2 1` per `/cm³`.
+#[test]
+fn a_reciprocal_unit_written_whole_converts_the_value() {
+    let mut s = motion();
+    let mut data = s.run("exercise.data", &json!({"exercise": 1})).unwrap()["data"].clone();
+    data["items"].as_array_mut().unwrap().push(json!({"symbol": "n", "unit": "1/m³", "values": ["2", "2"]}));
+    data["active"] = json!(1);
+    s.run("exercise.setData", &json!({"exercise": 1, "data": data})).unwrap();
+    let mut data = s.run("exercise.data", &json!({"exercise": 1})).unwrap()["data"].clone();
+    data["items"][2]["equation"] = json!("n = 2 1/cm³");
+    s.run("exercise.setData", &json!({"exercise": 1, "data": data})).unwrap();
+    let n = item(&mut s, 2);
+    assert_eq!(n["units"], json!(["1/m³", "1/cm³"]), "{n}");
+    assert_eq!(n["values"], json!(["2", "2·10^-6"]), "{n}");
+    let info = s.run("exercise.data", &json!({"exercise": 1})).unwrap();
+    assert!(info["errors"].as_array().unwrap().iter().all(Value::is_null), "{info}");
+}
+
 /// `exercise.setData` given units of different quantities for one datum: reported.
 #[test]
 fn units_of_different_quantities_given_to_set_data_are_reported() {
