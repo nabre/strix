@@ -125,6 +125,12 @@ fn a_relation_of_names_completes_a_waiting_system() {
     assert_eq!(results[3].display.as_deref(), Some("y = 5"));
     let results = run(&["x = y", "y = 2·x"]);
     assert_eq!(results[1].display.as_deref(), Some("y = 2·x ⇒ x = 0; y = 0"));
+    // A constant the evaluation knows is a datum: `π + π` and `2·π` alike.
+    for data in ["x + y = π + π", "x + y = 2·π"] {
+        let results = run(&["x = y", data, "x ="]);
+        assert_eq!(results[1].error, None, "{data}: {:?}", results[1]);
+        assert_eq!(results[2].display.as_deref(), Some("x = 3.142"), "{data}");
+    }
 }
 
 #[test]
@@ -159,6 +165,9 @@ fn a_waiting_equation_keeps_the_values_it_was_written_with() {
     // An element of a vector read by its subscript keeps the vector of where it was read.
     let results = run(&["r := [1; 2]", "x + y = r_1 + 1", "r := [3; 4]", "x − y = 0"]);
     assert_eq!(results[3].display.as_deref(), Some("x − y = 0 ⇒ x = 1; y = 1"));
+    // Nor does a later parameter spelled like the element.
+    let results = run(&["r := [1; 2]", "x + y = r_1 + 1", "r_1 := 9", "x − y = 0"]);
+    assert_eq!(results[3].display.as_deref(), Some("x − y = 0 ⇒ x = 1; y = 1"));
     // A parameter whose redefinition failed is an unknown only where it was read without a value.
     let results = run(&["p_val := 2", "x + y = p_val", "p_val := 1 m + 1 s", "x + y = p_val + 1", "x − y = 0"]);
     assert_eq!(results[4].error, None, "{:?}", results[4]);
@@ -173,6 +182,12 @@ fn a_function_is_opened_with_its_arguments_where_they_belong() {
     // An argument named like the variable of a sum is not captured by it.
     let results = run(&["f(t) = ∑_(j=1)^2▒t", "f(j) + y = 10", "j − y = 2"]);
     assert_eq!(results[2].display.as_deref(), Some("j − y = 2 ⇒ j = 4; y = 2"));
+    // The new name of the sum's variable is one the operand does not use already (`j′`).
+    let results = run(&["j′ := 10", "f(t) = ∑_(j=1)^2▒(t + j′)", "f(j) + y = 30", "j − y = 2"]);
+    assert_eq!(results[3].display.as_deref(), Some("j − y = 2 ⇒ j = 4; y = 2"));
+    // A parameter spelled like an element (`r_j`) is the parameter, not renamed with the variable.
+    let results = run(&["r := [1; 2]", "r_j := 10", "f(t) = ∑_(j=1)^2▒(t + r_j)", "f(j) + y = 30", "j − y = 2"]);
+    assert_eq!(results[4].display.as_deref(), Some("j − y = 2 ⇒ j = 4; y = 2"));
 }
 
 #[test]
@@ -201,6 +216,16 @@ fn inconsistent_equations_are_an_error_on_each_and_define_nothing() {
     for r in &results {
         assert_eq!(r.error, Some(CalcError::Inconsistent(vec!["x".into(), "y".into(), "z".into()])), "{r:?}");
     }
+    // A sum's variable wins over a parameter of its name the equation captured (`i := 10`).
+    let results = run(&["i := 10", "(∑_(i=1)^2▒(i·x)) + y + z + i = 16", "i := 20", "20·x + y + z = 7", "y − z = 0", "x =", "y ="]);
+    assert_eq!(results[4].error, None, "{:?}", results[4]);
+    let mut sheet = Worksheet::new(Options::default());
+    for text in ["i := 10", "(∑_(i=1)^2▒(i·x)) + y + z + i = 16", "i := 20", "20·x + y + z = 7", "y − z = 0"] {
+        sheet.eval_statement(text);
+    }
+    let x = sheet.scope().get("x").and_then(Value::scalar).expect("x");
+    let y = sheet.scope().get("y").and_then(Value::scalar).expect("y");
+    assert!(approx(x.value, 1.0 / 17.0) && approx(y.value, 99.0 / 34.0), "{x:?} {y:?}");
     // A sum with constant limits is read term by term (`2·x`).
     let results = run(&["(∑_(i=1)^2▒x) + y + z = 1", "(∑_(i=1)^2▒x) + y + z = 2"]);
     for r in &results {
@@ -255,6 +280,22 @@ fn a_singular_nonlinear_system_defines_nothing() {
     let results = run(&["x + y = 2.1", "(x + y − 2.1)^2 = 0", "x ="]);
     assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
     assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+    // At the edge of an equation's domain the rank cannot be told: nothing is defined.
+    let results = run(&["x + y = 2.1", "sqrt(x + y − 2.1) = 0", "x ="]);
+    assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
+    assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+}
+
+#[test]
+fn a_regular_root_close_to_singular_is_kept() {
+    // The Jacobian's determinant is −2·10⁻⁵: small, but the root is regular.
+    let results = run(&["x + y = 2.1", "x + y + 1e-5·(x^2 − 1) = 2.1; x > 0"]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert_eq!(results[1].display.as_deref(), Some("x + y + 1e-5·(x^2 − 1) = 2.1; x > 0 ⇒ x = 1; y = 1.1"));
+    // Full rank with coefficients of very different sizes (a force in N and a length in m).
+    let results = run(&["F·x = 12 kN·m", "F − 3 kN/m·x + 1e-3 kN/m^2·x^2 = 0 kN; x > 0", "x ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert!(results[1].numeric);
 }
 
 #[test]
@@ -304,6 +345,10 @@ fn hostile_systems_are_errors_never_panics() {
     let big = (1..=9).map(|k| format!("x_{k}")).collect::<Vec<_>>().join(" + ") + " = 1";
     let results = run(&[&big, &big]);
     assert_eq!(results[0].error, Some(CalcError::SystemTooLarge { limit: 8 }));
+}
+
+#[test]
+fn too_large_systems_and_exploding_functions_are_errors() {
     // Eight equations of eight unknowns that wait (they are not independent), then a ninth:
     // the system is too large, on every equation of it.
     let sum = (1..=8).map(|k| format!("x_{k}")).collect::<Vec<_>>().join(" + ") + " = 1";
@@ -325,10 +370,34 @@ fn hostile_systems_are_errors_never_panics() {
     let results = run(&[&def, "f(x) + y = 1", "x − y = 0", "a = 2", "a ="]);
     assert_eq!(results[1].error, Some(CalcError::TooMuchWork), "{:?}", results[1]);
     assert_eq!(results[4].display.as_deref(), Some("a = 2"));
+    // An equation of one unknown joining a system already as large as allowed: too large, on
+    // all of them, before anything is worked out (the function is never opened).
+    let mut nine = vec![sum.as_str(); 8];
+    nine.push("f(x_1) + 1 = 2");
+    let mut with_f = vec![def.as_str()];
+    with_f.extend(nine.iter().copied());
+    with_f.extend(["a = 2", "a ="]);
+    let results = run(&with_f);
+    for r in &results[1..10] {
+        assert_eq!(r.error, Some(CalcError::SystemTooLarge { limit: 8 }), "{r:?}");
+    }
+    assert_eq!(results[11].display.as_deref(), Some("a = 2"));
+    let mut nine = vec![sum.as_str(); 8];
+    nine.push("2·x_1 = 2");
+    nine.push("x_1 =");
+    let results = run(&nine);
+    for r in &results[..9] {
+        assert_eq!(r.error, Some(CalcError::SystemTooLarge { limit: 8 }), "{r:?}");
+    }
+    assert_eq!(results[9].error, Some(CalcError::UnknownName("x_1".into())));
     // Also when the equation has one unknown and completes a waiting system.
     let results = run(&[&def, "x + y = 10", "f(x) + 1 = 2", "a = 2", "a ="]);
     assert_eq!(results[2].error, Some(CalcError::TooMuchWork), "{:?}", results[2]);
     assert_eq!(results[4].display.as_deref(), Some("a = 2"));
+}
+
+#[test]
+fn non_finite_and_singular_systems_are_errors() {
     // Coefficients that are not finite numbers.
     for statements in [
         ["x + y = ∞", "x − y = 1"],
@@ -385,4 +454,11 @@ fn the_waiting_list_is_bounded() {
     let results: Vec<RegionResult> = refs.iter().map(|s| sheet.eval_statement(s)).collect();
     assert!(matches!(results[64].error, Some(CalcError::Underdetermined(_))), "{:?}", results[64].error);
     assert_eq!(sheet.finish().len(), 64);
+    // Relations of names alone filling the list give their places to equations with data.
+    let mut statements: Vec<String> = (0..64).map(|k| format!("u_{k} = v_{k}")).collect();
+    statements.extend(["x + y = 10".to_string(), "x − y = 2".to_string()]);
+    let refs: Vec<&str> = statements.iter().map(String::as_str).collect();
+    let results = run(&refs);
+    assert_eq!(results[65].display.as_deref(), Some("x − y = 2 ⇒ x = 6; y = 4"));
+    assert!(matches!(results[0].error, Some(CalcError::Underdetermined(_))));
 }

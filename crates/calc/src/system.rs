@@ -54,11 +54,14 @@ const SOLVED: f64 = 1e-10;
 /// Relative size under which an eliminated coefficient counts as zero.
 const PIVOT: f64 = 1e-10;
 
-/// Relative sensitivity (against a step of 1 % of the unknown) under which an equation counts
-/// as not moving with an unknown at a solution: the system is singular there. Newton steps reach
-/// a double root only to about the square root of the residual's tolerance (10⁻⁵), where the
-/// rows differ by a few 10⁻⁵: well below this.
-const SINGULAR: f64 = 1e-3;
+/// Largest Newton step still to take at a polished solution, beside the unknowns' size, for the
+/// solution to count as pinned down: at a regular root it is at rounding level (10⁻¹¹ for a
+/// Jacobian of determinant 10⁻⁵), at a double root about 10⁻⁸ (Newton only halves the error each
+/// step, until the residual reaches rounding).
+const PRECISE: f64 = 1e-9;
+
+/// Most undamped Newton steps polishing a solution before its regularity is judged.
+const MAX_POLISH: usize = 12;
 
 /// An equation of a system: its sides, with the calls of user functions opened, and the values
 /// of the parameters it read where it was written.
@@ -101,13 +104,19 @@ pub(crate) fn capture(lhs: &Expr, rhs: &Expr, scope: &Scope) -> Result<Equation,
 }
 
 /// The parameters name `n` reads, as the evaluation resolves it: the parameter of that name,
-/// else an element of a vector by its subscript (`r_1` reads `r`; `r_k` reads `r` and `k`).
+/// else an element of a vector by its subscript. An element the subscript already settles
+/// (`r_1`, `r_k` with `k` a parameter) is kept under the name as written, worth that element, so
+/// a later parameter of that very name (`r_1 := 9`) does not change it; one subscripted by a
+/// sum's variable keeps the vector.
 fn reads_of(n: &str, scope: &Scope) -> Vec<(String, Value)> {
     if let Some(v) = scope.get(n) {
         return vec![(n.to_string(), v.clone())];
     }
     let Some((base, index)) = n.split_once('_') else { return Vec::new() };
     let Some(vector @ Value::Vector(_)) = scope.get(base) else { return Vec::new() };
+    if let Ok(element) = Ctx::new(scope, Names::Worksheet, Vec::new()).eval(&Expr::Name(n.to_string())) {
+        return vec![(n.to_string(), element)];
+    }
     let mut out = vec![(base.to_string(), vector.clone())];
     if let Some(i) = scope.get(index) {
         out.push((index.to_string(), i.clone()));
@@ -133,7 +142,7 @@ fn open(e: &Expr, scope: &Scope, depth: usize, budget: &mut usize) -> Result<Exp
             match scope.function(name) {
                 Some(f) if f.params.len() == args.len() && depth < MAX_OPEN_DEPTH => {
                     let pairs: Vec<(&str, &Expr)> = f.params.iter().map(String::as_str).zip(args.iter()).collect();
-                    let body = substitute(&f.body, &pairs, budget)?;
+                    let body = substitute(&f.body, &pairs, scope, budget)?;
                     open(&body, scope, depth + 1, budget)?
                 }
                 _ => Expr::Apply(name.clone(), args),
@@ -182,7 +191,7 @@ fn size(e: &Expr) -> usize {
 /// `body` with each parameter of `pairs` replaced by its argument. A sum's own variable shadows
 /// a parameter of its name, and is renamed first when an argument reads a name it would capture
 /// (`f(t) = ∑_(j=1)^2▒t` called as `f(j)`). Every node built is taken from `budget` first.
-fn substitute(body: &Expr, pairs: &[(&str, &Expr)], budget: &mut usize) -> Result<Expr, CalcError> {
+fn substitute(body: &Expr, pairs: &[(&str, &Expr)], scope: &Scope, budget: &mut usize) -> Result<Expr, CalcError> {
     if let Expr::Name(n) = body
         && let Some((_, arg)) = pairs.iter().find(|(p, _)| p == n)
     {
@@ -190,7 +199,7 @@ fn substitute(body: &Expr, pairs: &[(&str, &Expr)], budget: &mut usize) -> Resul
         return Ok((*arg).clone());
     }
     charge(budget, 1)?;
-    let mut go = |a: &Expr| substitute(a, pairs, budget);
+    let mut go = |a: &Expr| substitute(a, pairs, scope, budget);
     Ok(match body {
         Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
         Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
@@ -205,12 +214,12 @@ fn substitute(body: &Expr, pairs: &[(&str, &Expr)], budget: &mut usize) -> Resul
             let inner: Vec<(&str, &Expr)> = pairs.iter().copied().filter(|(p, _)| n.var.as_deref() != Some(*p)).collect();
             let (var, operand) = match &n.var {
                 Some(v) if inner.iter().any(|(_, a)| reads_name(a, v)) => {
-                    let fresh = fresh_name(v, &inner);
-                    (Some(fresh.clone()), rename_bound(&n.body, v, &fresh, budget)?)
+                    let fresh = fresh_name(v, &n.body, &inner);
+                    (Some(fresh.clone()), rename_bound(&n.body, v, &fresh, scope, budget)?)
                 }
                 _ => (n.var.clone(), (*n.body).clone()),
             };
-            let operand = substitute(&operand, &inner, budget)?;
+            let operand = substitute(&operand, &inner, scope, budget)?;
             Expr::Nary(Nary { op: n.op, var, from, to, body: Box::new(operand) })
         }
         Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => body.clone(),
@@ -224,11 +233,53 @@ fn reads_name(e: &Expr, v: &str) -> bool {
     names.iter().any(|n| n == v || n.split_once('_').is_some_and(|(_, i)| i == v))
 }
 
-/// A name for a sum's variable `v` that no argument of `pairs` reads: `v` with primes.
-fn fresh_name(v: &str, pairs: &[(&str, &Expr)]) -> String {
+/// Every name written in `e`, free or bound (the variables of its sums too), and the subscripts
+/// of its names.
+fn all_names(e: &Expr, out: &mut Vec<String>) {
+    let mut stack = vec![e];
+    let push = |n: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_string());
+        }
+    };
+    while let Some(e) = stack.pop() {
+        match e {
+            Expr::Name(n) => {
+                push(n, out);
+                if let Some((_, i)) = n.split_once('_') {
+                    push(i, out);
+                }
+            }
+            Expr::Num(_) | Expr::Unit(_) => {}
+            Expr::Neg(a) => stack.push(a),
+            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
+            Expr::Nary(nary) => {
+                if let Some(v) = &nary.var {
+                    push(v, out);
+                }
+                stack.extend([&nary.from, &nary.to].into_iter().flatten().map(|b| &**b));
+                stack.push(&nary.body);
+            }
+        }
+    }
+}
+
+/// A name for a sum's variable `v` written nowhere in its operand `body` nor in the arguments of
+/// `pairs`, free or bound: `v` with primes.
+fn fresh_name(v: &str, body: &Expr, pairs: &[(&str, &Expr)]) -> String {
+    let mut taken = Vec::new();
+    all_names(body, &mut taken);
+    for (_, a) in pairs {
+        all_names(a, &mut taken);
+    }
     let mut name = format!("{v}′");
-    for _ in 0..MAX_OPEN_DEPTH {
-        if !pairs.iter().any(|(_, a)| reads_name(a, &name)) {
+    // Each try adds a prime: past as many tries as names taken, the name is new.
+    for _ in 0..=taken.len() {
+        if !taken.contains(&name) {
             break;
         }
         name.push('′');
@@ -236,15 +287,16 @@ fn fresh_name(v: &str, pairs: &[(&str, &Expr)]) -> String {
     name
 }
 
-/// `e` with the variable `old` of the sum it belongs to called `new` (its elements `x_old` too),
-/// up to a sum that binds `old` again. Every node built is taken from `budget` first.
-fn rename_bound(e: &Expr, old: &str, new: &str, budget: &mut usize) -> Result<Expr, CalcError> {
+/// `e` with the variable `old` of the sum it belongs to called `new` (its elements `x_old` too,
+/// unless a parameter of that name is what the evaluation reads), up to a sum that binds `old`
+/// again. Every node built is taken from `budget` first.
+fn rename_bound(e: &Expr, old: &str, new: &str, scope: &Scope, budget: &mut usize) -> Result<Expr, CalcError> {
     charge(budget, 1)?;
-    let mut go = |a: &Expr| rename_bound(a, old, new, budget);
+    let mut go = |a: &Expr| rename_bound(a, old, new, scope, budget);
     Ok(match e {
         Expr::Name(n) if n == old => Expr::Name(new.to_string()),
         Expr::Name(n) => match n.split_once('_') {
-            Some((base, i)) if i == old => Expr::Name(format!("{base}_{new}")),
+            Some((base, i)) if i == old && scope.get(n).is_none() => Expr::Name(format!("{base}_{new}")),
             _ => e.clone(),
         },
         Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
@@ -537,6 +589,17 @@ impl<'a> System<'a> {
         value
     }
 
+    /// `e`, of equation `k`, evaluated with the variables of the sums around it `bound`: they win
+    /// over the values the equation captured, as a sum's variable does in the evaluation.
+    fn eval_bound(&self, k: usize, e: &Expr, bound: &[(String, Value)]) -> Result<Value, CalcError> {
+        let mut locals = self.overrides.get(k).cloned().unwrap_or_default();
+        locals.extend(bound.iter().cloned());
+        let mut ctx = Ctx::new(self.scope, Names::Worksheet, locals).with_steps(self.spent.get());
+        let value = ctx.eval(e);
+        self.spent.set(ctx.steps());
+        value
+    }
+
     /// Each equation's residual (left minus right side, in SI units) and size (the larger side)
     /// with the unknowns worth `at`.
     fn residuals(&self, at: &[f64]) -> Result<Vec<(f64, f64)>, CalcError> {
@@ -640,7 +703,7 @@ impl<'a> System<'a> {
             return Ok(None);
         }
         if !self.reads(k, e, None) {
-            return match self.eval(k, e, bound.to_vec()).and_then(|v| v.expect_scalar()) {
+            return match self.eval_bound(k, e, bound).and_then(|v| v.expect_scalar()) {
                 Ok(q) => Ok(Some(Affine::constant(n, q.value))),
                 Err(err) if fatal(&err) => Err(err),
                 Err(_) => Ok(None),
@@ -687,11 +750,7 @@ impl<'a> System<'a> {
             return Ok(None);
         }
         let limit = |e: &Expr| {
-            self.eval(k, e, bound.to_vec())
-                .ok()
-                .and_then(|v| v.scalar())
-                .filter(|q| q.dim.is_dimensionless() && q.value.fract() == 0.0)
-                .map(|q| q.value)
+            self.eval_bound(k, e, bound).ok().and_then(|v| v.scalar()).filter(|q| q.dim.is_dimensionless() && q.value.fract() == 0.0).map(|q| q.value)
         };
         let (Some(lo), Some(hi)) = (limit(from), limit(to)) else { return Ok(None) };
         if hi - lo >= MAX_SUM_TERMS as f64 {
@@ -947,11 +1006,11 @@ impl<'a> System<'a> {
                 Ok(found) => {
                     evaluated = true;
                     let Some(u) = found.filter(|u| self.accepts(u, constraints)) else { continue };
-                    if self.singular(&u, scales)? {
-                        singular = true;
-                        continue;
+                    match self.regular(u, scales)? {
+                        Some(u) if self.accepts(&u, constraints) => return Ok(u),
+                        Some(_) => {}
+                        None => singular = true,
                     }
-                    return Ok(u);
                 }
                 Err(e) if fatal(&e) => return Err(e),
                 Err(e) => {
@@ -966,18 +1025,69 @@ impl<'a> System<'a> {
         }
     }
 
-    /// True when the equations do not pin the unknowns down at the solution `u`: the rank of
-    /// their relative sensitivities is below the number of unknowns. Each derivative, by central
-    /// differences on a small step (no first-order error), is weighed against how much the
-    /// equation moves for a step of 1 % of the unknown: an equation flat at `u`
-    /// (`(x + y − 2.1)² = 0`) then has a row of zeros instead of rounding blown up.
-    fn singular(&self, u: &[f64], scales: &[f64]) -> Result<bool, CalcError> {
+    /// The solution `u`, polished, when the equations pin the unknowns down there; `None` when
+    /// they don't, or when that cannot be told (the equations fail to evaluate right next to it,
+    /// at the edge of their domain: `sqrt(x + y − 2.1) = 0`).
+    ///
+    /// Two tests, after a few undamped Newton steps polish `u`:
+    /// - the rank of the equations' relative sensitivities ([`Self::sensitivities`]), entries
+    ///   within the error of their own estimate counting as zero: an equation flat at `u`
+    ///   (`(x + y − 2.1)² = 0`) or two saying the same give a rank below the unknowns;
+    /// - the Newton step still to take, beside the unknowns' size: at a regular root polishing
+    ///   leaves it at rounding level, however close to singular the root is
+    ///   (`x + y + 10⁻⁵·(x² − 1) = 2.1`); at a double root Newton only halves the error each step,
+    ///   so a step of more than [`PRECISE`] says the unknowns are not pinned down.
+    fn regular(&self, u: Vec<f64>, scales: &[f64]) -> Result<Option<Vec<f64>>, CalcError> {
+        let u = self.polish(u)?;
+        let n = u.len();
+        let Some(Sensitivity { rows, tol, jacobian, residuals }) = self.sensitivities(&u, scales)? else { return Ok(None) };
+        if rank_plain(rows, n, tol) < n {
+            return Ok(None);
+        }
+        let b: Vec<f64> = residuals.iter().map(|r| -r).collect();
+        let Elimination::Unique(delta) = eliminate(jacobian, b, n) else { return Ok(None) };
+        let step = delta.iter().zip(&u).zip(scales).map(|((d, v), s)| d.abs() / v.abs().max(*s)).fold(0.0f64, f64::max);
+        Ok((step <= PRECISE).then_some(u))
+    }
+
+    /// `u` after undamped Newton steps (at most [`MAX_POLISH`]) while they bring the residuals
+    /// down.
+    fn polish(&self, mut u: Vec<f64>) -> Result<Vec<f64>, CalcError> {
         let eval = |at: &[f64]| match self.residuals(at) {
             Ok(r) => Ok(Some(r)),
             Err(e) if fatal(&e) => Err(e),
             Err(_) => Ok(None),
         };
-        let Some(r0) = eval(u)? else { return Ok(false) };
+        let Some(mut r) = eval(&u)? else { return Ok(u) };
+        for _ in 0..MAX_POLISH {
+            let Ok(jacobian) = self.jacobian(&u, &r) else { break };
+            let sizes: Vec<f64> = r.iter().zip(&jacobian).map(|((_, side), row)| row_size(row, &u, *side)).collect();
+            let norm = |r: &[(f64, f64)]| r.iter().zip(&sizes).map(|((d, _), s)| (d / s) * (d / s)).sum::<f64>();
+            let b: Vec<f64> = r.iter().map(|(d, _)| -d).collect();
+            let Elimination::Unique(delta) = eliminate(jacobian, b, u.len()) else { break };
+            let trial: Vec<f64> = u.iter().zip(&delta).map(|(a, d)| a + d).collect();
+            match eval(&trial)? {
+                Some(rt) if trial.iter().all(|v| v.is_finite()) && norm(&rt) < norm(&r) => {
+                    u = trial;
+                    r = rt;
+                }
+                _ => break,
+            }
+        }
+        Ok(u)
+    }
+
+    /// The equations' relative sensitivities at `u`: each derivative, by central differences on
+    /// a small step, weighed against how much the equation moves for a step of 1 % of the
+    /// unknown; with the error of those entries (the central differences on a step twice as
+    /// large disagree by about that much, rounding aside), the raw derivatives and the residuals.
+    /// `None` when the equations fail to evaluate around `u`.
+    fn sensitivities(&self, u: &[f64], scales: &[f64]) -> Result<Option<Sensitivity>, CalcError> {
+        let eval = |at: &[f64]| match self.residuals(at) {
+            Ok(r) => Ok(Some(r)),
+            Err(e) if fatal(&e) => Err(e),
+            Err(_) => Ok(None),
+        };
         let moved = |j: usize, h: f64| {
             let mut p = u.to_vec();
             if let Some(x) = p.get_mut(j) {
@@ -985,30 +1095,65 @@ impl<'a> System<'a> {
             }
             p
         };
-        let mut rows = vec![vec![0.0; u.len()]; r0.len()];
-        let mut change = vec![0.0f64; r0.len()];
+        let Some(r0) = eval(u)? else { return Ok(None) };
+        let m = r0.len();
+        let mut jacobian = vec![vec![0.0; u.len()]; m];
+        let mut weighed = vec![vec![0.0; u.len()]; m];
+        let mut error = vec![vec![0.0; u.len()]; m];
+        let mut change = vec![0.0f64; m];
         for (j, (v, s)) in u.iter().zip(scales).enumerate() {
             let size = v.abs().max(*s);
             let (small, big) = (1e-5 * size, 1e-2 * size);
-            let (Some(plus), Some(minus)) = (eval(&moved(j, small))?, eval(&moved(j, -small))?) else { return Ok(false) };
-            for (i, row) in rows.iter_mut().enumerate() {
-                let (Some(p), Some(m)) = (plus.get(i), minus.get(i)) else { continue };
-                if let Some(c) = row.get_mut(j) {
-                    *c = (p.0 - m.0) / (2.0 * small) * big;
+            let samples = [moved(j, small), moved(j, -small), moved(j, 2.0 * small), moved(j, -2.0 * small)];
+            let mut r = Vec::with_capacity(4);
+            for p in &samples {
+                let Some(ri) = eval(p)? else { return Ok(None) };
+                r.push(ri);
+            }
+            let (Some(p1), Some(m1), Some(p2), Some(m2)) = (r.first(), r.get(1), r.get(2), r.get(3)) else { return Ok(None) };
+            for i in 0..m {
+                let at = |rr: &Vec<(f64, f64)>| rr.get(i).map_or(0.0, |x| x.0);
+                let d1 = (at(p1) - at(m1)) / (2.0 * small);
+                let d2 = (at(p2) - at(m2)) / (4.0 * small);
+                let side = r0.get(i).map_or(0.0, |x| x.1);
+                // Truncation (the two steps disagree) and rounding of the residuals over the step.
+                let err = (d1 - d2).abs() + 4.0 * f64::EPSILON * side / small;
+                if let (Some(row), Some(w), Some(e)) = (jacobian.get_mut(i), weighed.get_mut(i), error.get_mut(i)) {
+                    if let Some(c) = row.get_mut(j) {
+                        *c = d1;
+                    }
+                    if let Some(c) = w.get_mut(j) {
+                        *c = d1 * big;
+                    }
+                    if let Some(c) = e.get_mut(j) {
+                        *c = err * big;
+                    }
                 }
             }
-            for far in [eval(&moved(j, big))?, eval(&moved(j, -big))?].into_iter().flatten() {
-                for ((c, f), r) in change.iter_mut().zip(&far).zip(&r0) {
-                    *c = c.max((f.0 - r.0).abs());
+            let far = [eval(&moved(j, big))?, eval(&moved(j, -big))?];
+            if far.iter().all(Option::is_none) {
+                return Ok(None);
+            }
+            for f in far.iter().flatten() {
+                for ((c, fi), ri) in change.iter_mut().zip(f).zip(&r0) {
+                    *c = c.max((fi.0 - ri.0).abs());
                 }
             }
         }
-        let rows: Vec<Vec<f64>> = rows
+        let mut tol = 1e-12f64;
+        let rows: Vec<Vec<f64>> = weighed
             .into_iter()
+            .zip(&error)
             .zip(&change)
-            .map(|(row, c)| if c.is_normal() { row.iter().map(|d| d / c).collect() } else { vec![0.0; u.len()] })
+            .map(|((row, err), c)| {
+                if !c.is_normal() {
+                    return vec![0.0; u.len()];
+                }
+                tol = err.iter().fold(tol, |t, e| t.max(10.0 * e / c));
+                row.iter().map(|d| d / c).collect()
+            })
             .collect();
-        Ok(rank_plain(rows, u.len(), SINGULAR) < u.len())
+        Ok(Some(Sensitivity { rows, tol, jacobian, residuals: r0.iter().map(|r| r.0).collect() }))
     }
 
     /// The starting points: each unknown at its typical size times 1, 10, 0.1… with signs in
@@ -1134,6 +1279,19 @@ fn step(jacobian: &[Vec<f64>], r: &[(f64, f64)], weights: &[f64], damping: f64) 
         Elimination::Unique(z) => Some(z.iter().zip(&norms).map(|(z, s)| z / s).collect()),
         _ => None,
     }
+}
+
+/// The equations' relative sensitivities at a solution ([`System::sensitivities`]).
+struct Sensitivity {
+    /// Each derivative times a step of 1 % of the unknown, over how much the equation moves for
+    /// such a step.
+    rows: Vec<Vec<f64>>,
+    /// The error of those entries: below it an entry counts as zero.
+    tol: f64,
+    /// The derivatives (central differences).
+    jacobian: Vec<Vec<f64>>,
+    /// The residuals.
+    residuals: Vec<f64>,
 }
 
 /// The outcome of [`eliminate`].

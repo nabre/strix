@@ -1801,14 +1801,24 @@ impl Worksheet {
         let members = match &planned {
             Plan::Wait { members, .. } | Plan::Solve { members, .. } | Plan::TooLarge { members } => members.clone(),
         };
-        if single && (members.is_empty() || !matches!(planned, Plan::Solve { .. })) {
+        if single && (members.is_empty() || matches!(planned, Plan::Wait { .. })) {
             return None;
         }
-        let defined = |n: &str| self.scope.get(n).is_some();
+        // A datum: a number, a unit, a parameter or a constant (`π`).
+        let defined = |n: &str| self.scope.get(n).is_some() || constant(n).is_some();
         let data = has_data(lhs, &defined) || has_data(rhs, &defined);
+        let system_data = data || members.iter().any(|&i| self.pending.get(i).is_some_and(|p| p.data));
         // While it waits or fails, a stale result after `⇒` is cleared.
         let cleared = tail.map(|_| prefix.to_string());
         let failed = |err: CalcError| Some(RegionResult { error: Some(err), display: cleared.clone(), ..RegionResult::not_calc() });
+        // Too large, before anything is worked out (an equation of one unknown included).
+        if let Plan::TooLarge { members } = &planned
+            && system_data
+        {
+            let err = CalcError::SystemTooLarge { limit: MAX_SYSTEM };
+            self.fail_members(members, &err);
+            return failed(err);
+        }
         let equation = match capture(lhs, rhs, &self.scope) {
             Ok(equation) => equation,
             Err(err) => return failed(err),
@@ -1817,7 +1827,7 @@ impl Worksheet {
             Pending { index: self.statements.saturating_sub(1), equation, constraints: extra.to_vec(), unknowns, display: cleared.clone(), data };
         // Relations of names alone, with no equation holding a datum: left as written, but kept
         // for an equation with one to join later (`x = y`, then `x + y = 10`).
-        if !data && !members.iter().any(|&i| self.pending.get(i).is_some_and(|p| p.data)) {
+        if !system_data {
             let result = RegionResult { error: Some(CalcError::Underdetermined(entry.unknowns.clone())), ..RegionResult::not_calc() };
             if !matches!(planned, Plan::TooLarge { .. }) && self.pending.len() < MAX_PENDING {
                 self.pending.push(entry);
@@ -1825,11 +1835,7 @@ impl Worksheet {
             return Some(result);
         }
         match planned {
-            Plan::TooLarge { members } => {
-                let err = CalcError::SystemTooLarge { limit: MAX_SYSTEM };
-                self.fail_members(&members, &err);
-                failed(err)
-            }
+            Plan::TooLarge { .. } => failed(CalcError::SystemTooLarge { limit: MAX_SYSTEM }),
             Plan::Wait { members, unknowns } => {
                 let equations: Vec<&crate::system::Equation> =
                     members.iter().filter_map(|&i| self.pending.get(i)).map(|p| &p.equation).chain([&entry.equation]).collect();
@@ -1837,7 +1843,7 @@ impl Worksheet {
                     self.fail_members(&members, &err);
                     return failed(err);
                 }
-                if self.pending.len() >= MAX_PENDING {
+                if !self.make_room(&members) {
                     return Some(RegionResult { error: Some(CalcError::Underdetermined(entry.unknowns)), ..RegionResult::not_calc() });
                 }
                 self.pending.push(entry);
@@ -1868,7 +1874,7 @@ impl Worksheet {
             Ok(solved) => solved,
             Err(err @ CalcError::Dependent(_)) => {
                 // One more equation may complete it: all of them keep waiting, if there is room.
-                if self.pending.len() >= crate::system::MAX_PENDING {
+                if !self.make_room(members) {
                     return failed(CalcError::Underdetermined(entry.unknowns), entry.display);
                 }
                 let display = entry.display.clone();
@@ -1894,6 +1900,24 @@ impl Worksheet {
             }
         }
         Some(result)
+    }
+
+    /// Room for one more equation in the waiting list (at most
+    /// [`MAX_PENDING`](crate::system::MAX_PENDING)): when it is full, a relation of names alone
+    /// that is not one of `members` (it is shown as written all the same) gives up its place to an
+    /// equation with a datum. False when there is no room.
+    fn make_room(&mut self, members: &[usize]) -> bool {
+        if self.pending.len() < crate::system::MAX_PENDING {
+            return true;
+        }
+        let relation = self.pending.iter().enumerate().position(|(i, p)| !p.data && !members.contains(&i));
+        match relation {
+            Some(i) => {
+                self.pending.remove(i);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Takes the waiting equations `members` out of the waiting list.
