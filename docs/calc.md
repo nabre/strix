@@ -131,9 +131,11 @@ z = x·y = 24 m²
   (`x = 6 m`, `y = 4 m`). Read back, the unit written for each value is kept
   (`⇒ x = 600 cm; y = 4 m`) and a stale value is refreshed.
 - **What an equation reads is fixed where it is written.** A waiting equation keeps the values
-  of the parameters it reads (an element `r_1` keeps its vector `r`), and the user functions it
+  of the parameters it reads (an element `r_1` keeps the value it read, whatever `r` or a later
+  `r_1 := …` become), and the user functions it
   calls (opened into their bodies, arguments in place of parameters: a sum's own variable is
-  renamed when an argument reads its name), as they were there: with `d := 10`, `x + y = d`, `d := 20`, `x − y = 2` the system is solved
+  renamed, to a name its operand doesn't use, when an argument reads its name), as they were
+  there: with `d := 10`, `x + y = d`, `d := 20`, `x − y = 2` the system is solved
   with `d = 10` (`x = 6; y = 4`). A name with no value there that is defined before the system
   is complete is no longer an unknown: `a + b + c = 6`, `c = 3`, `a − b = 1` is a system of two
   (`a = 2; b = 1`). A name is an unknown only of the equations that read it without a value.
@@ -142,10 +144,12 @@ z = x·y = 24 m²
   `2·x = 4 ⇒ x = 2; y = 8`, and the system's errors are its errors too (`0·x + y = 1`,
   `2·y = 4` contradict each other). One that doesn't complete it is solved alone, as ever
   (`x + y + z = 6`, `x = 1` defines `x`; the system waits on for one more).
-- **An equation of names alone** (`x = y`, `a = b + c`) holds no datum: it is a relation
+- **An equation of names alone** (`x = y`, `a = b + c`) holds no datum (a number, a unit, a
+  parameter or a constant such as `π`): it is a relation
   written out, left as typed (underdetermined) while no equation with a datum shares its
   unknowns, but it waits for one: `x + y = 10` and `x = y`, in either order, give
-  `x = 5; y = 5`. Relations alone are never solved (`x = y`, `x = −y` stay as typed).
+  `x = 5; y = 5`. Relations alone are never solved (`x = y`, `x = −y` stay as typed), and on a
+  full waiting list a relation gives its place to an equation with a datum.
 - **Dimensions**: each unknown's is deduced from all the equations together, the exponents of
   the base dimensions solved as linear equations (the sides of an equation and the terms of a
   sum have one dimension, a product adds exponents, a quotient subtracts them, a power
@@ -170,10 +174,16 @@ z = x·y = 24 m²
   patterns); the first solution that meets the conditions on the unknowns (`x > 0` before or
   after `;`, as for one unknown) wins, and the result is marked numeric:
   `x² + y² = 25`, `x − y = 1; x > 0` gives `x = 4; y = 3`. A solution where the equations do not
-  pin the unknowns down — each equation's derivatives (central differences), weighed against
-  how much it moves for a step of 1 % of each unknown, of a rank below the number of unknowns:
-  `x² + y² = 25` written twice, `x + y = 2.1` with `(x + y − 2.1)² = 0`, a double root — is
-  passed over for the other starting points; when it is the only kind found the system is
+  pin the unknowns down is passed over for the other starting points. To tell, the solution is
+  polished by undamped Newton steps; then each equation's derivatives (central differences),
+  weighed against how much it moves for a step of 1 % of each unknown, must have full rank,
+  entries within the error of their own estimate (two steps compared) counting as zero
+  (`x² + y² = 25` written twice, `x + y = 2.1` with `(x + y − 2.1)² = 0` fail), and the Newton
+  step still to take must be at rounding level, as at a regular root even close to singular
+  (`x + y + 10⁻⁵·(x² − 1) = 2.1` keeps `x = 1`), not about 10⁻⁸, as at a double root, where
+  Newton only halves the error each step. At the edge of an equation's domain, where it cannot
+  be evaluated around the solution (`sqrt(x + y − 2.1) = 0`), that cannot be told and nothing is
+  defined; when it is the only kind found the system is
   reported as not independent and defines nothing. `x + y = 2.1`,
   `x + y + (x − 1)²·(x − 3) = 2.1` skips the double root `(1, 1.1)` for `x = 3; y = −0.9`.
 - While it waits, an equation reports "pending: 2 unknowns (x, y) and 1 equation so far…";
@@ -182,7 +192,7 @@ z = x·y = 24 m²
   (`Worksheet::finish`; `evaluate` applies both).
 - **Limits** (constants in `system.rs`): at most 8 equations and 8 unknowns per system (past
   it, "a system of equations takes at most 8 equations and 8 unknowns", on every equation of
-  the system); 64 equations waiting in a worksheet (an equation that would have to wait past
+  the system, an equation of one unknown that joins it included); 64 equations waiting in a worksheet (an equation that would have to wait past
   it is left as written, a dependent system put back included; one that completes a waiting
   system is still solved, and frees the places); 4096 nodes for an equation once its user functions are opened (past it "the
   calculation takes too many steps", and the sheet goes on); 24 starting points and 60 Newton
@@ -934,6 +944,7 @@ none of them.
 
 ## Revision history
 
+- 2026-11-30: put right in the third review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system already at the limit is too large with it (it was solved alone, and a function whose calls multiply exhausted the memory there); a solution at the edge of an equation's domain is not taken for pinned down; a constant (`π`) is a datum; an element read by its subscript keeps its value when a parameter of its name comes later; a sum's variable wins over a parameter of its name the equation captured; a sum's variable renamed for an argument takes a name the operand doesn't use, and a parameter spelled like an element is not renamed with it; a regular root close to singular is kept, judged on the error of the derivatives' estimate and the Newton step still to take; relations of names alone give their places on a full waiting list to equations with data.
 - 2026-11-30: put right in the second review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system reports a function whose calls multiply (it fell back to the single solve and its memory); an equation flat at the solution (`(x + y − 2.1)² = 0`) and a double root are told singular, and a double root no longer hides a regular one; a relation of names alone waits for an equation with a datum (`x = y` before `x + y = 10`); the errors of a system an equation of one unknown has joined are its own, and it joins a system it overdetermines; element reads (`r_1`) keep their vector, and a name an equation read with a value is never its unknown; sums with constant limits count as linear; a dependent system is not put back on a full waiting list; a function's arguments stay with their parameters under a sum's variable, which is renamed when an argument reads it.
 - 2026-11-30: put right in the review of pull request 144 (`crates/calc/src/system.rs`): a function whose calls multiply when opened is an error, not an exhausted memory; two equal nonlinear equations define nothing (they assigned one of infinitely many solutions); `x + y = 1e20`, `x − y = 0` is solved (the constant swallowed the coefficients, so it looked inconsistent); an equation of names alone (`x = y`) and one of one unknown (`2·x = 4`) complete a waiting system; a waiting equation keeps the values it was written with (a later `d := 20` changed it); dimensions settled by both equations together (`x·y = 12 m^5`, `x/y = 3 m`); `x + y + z = 1`, `x + y + z = 2` are inconsistent before the system is complete; more equations than unknowns is reported on each; a system too large is reported on all its equations; a full waiting list still lets a waiting system be completed.
 - 2026-11-30: systems of equations across regions (`crates/calc/src/system.rs`): an equation with several unknowns waits until the equations that follow complete its system, then they are solved together (linear by elimination, nonlinear by damped Newton within the conditions on the unknowns), the dimension of each unknown deduced from the equations; the values are written after the equation that completes it (`x − y = 2 m ⇒ x = 6 m; y = 4 m`, a line each with Result Layout on lines); inconsistent, dependent and oversized systems are reported on their equations without stopping the sheet. See *Systems of equations*.
