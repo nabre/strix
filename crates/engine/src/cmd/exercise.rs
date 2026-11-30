@@ -68,11 +68,11 @@ mod tests_expr;
 #[cfg(test)]
 mod tests_phase3;
 #[cfg(test)]
-mod tests_units;
-#[cfg(test)]
 mod tests_phase4;
 #[cfg(test)]
 mod tests_phase5;
+#[cfg(test)]
+mod tests_units;
 mod title_line;
 mod total_score;
 mod true_false;
@@ -961,7 +961,9 @@ impl DataItem {
         let old_unit = self.unit_in(v).to_string();
         let old_value = self.values.get(v).map(|x| x.trim().to_string()).unwrap_or_default();
         let mut value = value.to_string();
-        if unit != old_unit && value == old_value && same_quantity(&old_unit, unit)
+        if unit != old_unit
+            && value == old_value
+            && same_quantity(&old_unit, unit)
             && let Some(converted) = convert_value(&value, &old_unit, unit)
         {
             value = converted;
@@ -988,10 +990,8 @@ impl DataItem {
         if given.iter().all(|&k| same_quantity(first, self.unit_in(k))) {
             return None;
         }
-        let list: Vec<String> = given
-            .iter()
-            .map(|&k| format!("{}: {}", variants.get(k).map_or_else(|| (k + 1).to_string(), Clone::clone), self.unit_in(k)))
-            .collect();
+        let list: Vec<String> =
+            given.iter().map(|&k| format!("{}: {}", variants.get(k).map_or_else(|| (k + 1).to_string(), Clone::clone), self.unit_in(k))).collect();
         Some(format!("{}: the variants give units of different quantities ({})", self.symbol, list.join(", ")))
     }
 
@@ -1025,7 +1025,7 @@ pub fn same_quantity(a: &str, b: &str) -> bool {
         if u.is_empty() {
             return Some(strix_calc::Dim::NONE);
         }
-        let mut ws = strix_calc::Worksheet::new(strix_calc::Options::default());
+        let ws = strix_calc::Worksheet::new(strix_calc::Options::default());
         ws.eval_expr(&format!("1 {u}")).ok().map(|v| v.dim())
     };
     matches!((dim(a), dim(b)), (Some(x), Some(y)) if x == y)
@@ -1035,9 +1035,15 @@ pub fn same_quantity(a: &str, b: &str) -> bool {
 /// the value's decimal sign; `None` when it isn't a number in `from` or can't be written in `to`.
 pub fn convert_value(value: &str, from: &str, to: &str) -> Option<String> {
     let comma = value.contains(',') && !value.contains('.');
-    let opts = strix_calc::Options { decimal_comma: comma, digits: 15, count: strix_calc::Count::Significant, zeros: false, ..strix_calc::Options::default() };
+    let opts = strix_calc::Options {
+        decimal_comma: comma,
+        digits: 15,
+        count: strix_calc::Count::Significant,
+        zeros: false,
+        ..strix_calc::Options::default()
+    };
     let ws = strix_calc::Worksheet::new(opts);
-    let q = ws.eval_expr(&format!("{value} {from}").trim().to_string()).ok()?;
+    let q = ws.eval_expr(format!("{value} {from}").trim()).ok()?;
     if !matches!(q, strix_calc::Value::Scalar(_)) {
         return None;
     }
