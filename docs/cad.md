@@ -151,8 +151,78 @@ drawing's font. `strix_cad::spans` splits a text into these pieces (markers `MAT
 `SYM_START/END`), and the page measures each piece in its font, so they sit side by side as
 in an equation.
 
-This gives "drawings driven by results" without a constraint solver. Driving dimensions and
-geometric constraints (the prototype's Gauss-Newton solver) are a later stage.
+This gives "drawings driven by results" without a constraint solver. On top of it, a drawing
+may carry **geometric constraints and driving dimensions** (below), met when it is resolved.
+
+## Constraints and driving dimensions (`crates/cad/src/constraints.rs`)
+
+The contract the constraint commands (`cad-vincoli-comandi`) and the editor's tools
+(`cad-vincoli-editor`) build on. Constraints are never drawn on the page or in the PDF.
+
+**Model.** `Drawing::constraints: Vec<Constraint>`; `Constraint { id, kind, on }` with a stable
+id (`c1`, `c2`…) and `kind: ConstraintKind`:
+
+| `type` | `on` | Holds |
+|---|---|---|
+| `horizontal`, `vertical` | a line, or two points | the line (the segment between the points) level / plumb |
+| `parallel`, `perpendicular` | two lines | |
+| `coincident` | two points; a point and a line; a point and a circle | the points together; the point on the (infinite) line; the point on the circle |
+| `tangent` | a line and a circle; two circles | touching (two circles: outside or inside, whichever they are nearer now) |
+| `equal` | two lines; two circles | same length; same radius |
+| `fixed` | any geometry (up to 64 references) | it never moves |
+| `distance` + `value` | two points; a point and a line; a line | the distance; the point's distance from the line (on the side it is now); the line's length |
+| `radius` + `value` | a circle or arc | the radius |
+| `angle` + `value` | a line; two lines | the angle from the x axis; from the first line to the second (degrees, counter-clockwise, lines undirected: `30` ≡ `210`) |
+
+`value` is a `Num`, the number-or-expression coordinates use (`12.5`, `"L"`, `"b/2"`):
+`Drawing::resolve` evaluates it with the coordinates' rules (a length parameter in the drawing's
+unit, `L = 4.5 m` is 4500 in a mm drawing; an angle in degrees). Distances and radii are taken as
+positive. Changing the drawing's unit with conversion (`set_unit`, `to_mm`) converts literal
+distances and radii with the geometry.
+
+**References** are an entity id and a part: `"e1"` a whole entity — a line is a line, a circle or
+arc a circle, a point entity a point, anything else only for `fixed`; `"e1.a"`/`"e1.b"` a line's
+or dimension's ends, or an arc's start and end points; `"e2.c"` the centre of a circle, arc or
+angle; `"e3.p"` a point's, text's or level mark's point; `"e4.0"` a polyline's vertex 0 and
+`"e4.s0"` its segment from vertex 0 to vertex 1 (the last segment of a closed polyline goes back
+to vertex 0; a bulged segment counts as its chord); an angle dimension's `.a`/`.b`. An entity id
+that is itself the whole reference wins over the `id.part` reading.
+
+**JSON.** `"constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2",
+"type": "distance", "on": ["e1.a", "e1.b"], "value": "L"}]`, keys in that order, `value` only on
+driving dimensions, left out when there are none (a drawing without constraints saves the same
+bytes as before). Read leniently: what isn't a list is none; an item that isn't a constraint (an
+unknown `type`, a driving dimension without `value`, a non-string id) is left out; at most
+`MAX_CONSTRAINTS` (2000) kept. Made safe on every read, save and solve
+(`sanitize_constraints`): a constraint whose references name geometry the drawing doesn't have,
+or that its kind doesn't take, is dropped — so **removing an entity drops the constraints that
+name it**; values finite; ids unique and non-empty (good ones kept, the others given fresh `cN`).
+
+**Solving.** `Drawing::solve_constraints(&mut self) -> SolveReport` moves the coordinates the
+constraints reach, with the driving values as they are; `Drawing::resolve` evaluates the
+expressions, then solves, and returns each constraint not met as an error `(id, message)` with
+the expressions' errors. `SolveReport { converged, unsatisfied, redundant, iterations }`:
+
+- Unknowns: every literal coordinate, radius or arc angle a constraint reaches. A coordinate
+  that is an **expression** is driven by the calculations and never moves; neither does what a
+  `fixed` holds (a fixed arc end point is pinned where it is).
+- Residuals in drawing units (an angle's error times the lines' length as they were, so it reads
+  as the distance the ends move); met when each is at most `TOLERANCE` (10⁻⁶ units; drawings
+  larger than 10⁶ units allow proportionally more).
+- Levenberg-Marquardt whose steps are the **least-norm** ones (`Jᵀ(JJᵀ + λI)⁻¹r`, always in the
+  Jacobian's row space): an under-constrained drawing moves as little as it can — a nearly level
+  line made level turns about its middle and keeps its length. Exact derivatives (forward-mode
+  dual numbers). The linear step is a sparse Cholesky factorization of `JJᵀ + λI` in reverse
+  Cuthill-McKee order within its envelope (a chain of constraints factors in linear time), or
+  conjugate gradients (CGLS) when that would cost too much.
+- Limits: `MAX_ITERATIONS` (100) trial steps, a work budget for the linear algebra, so a hostile
+  drawing ends in time; deterministic, and idempotent (a solved drawing takes 0 iterations and
+  saves the same bytes).
+- **All or nothing**: if any constraint can't be met, `converged` is false, nothing moves, and
+  `unsatisfied` lists those not met where the solver stopped (in order). `redundant` lists the
+  constraints the ones before them already imply (their gradients in the span of the earlier
+  ones' among the constraints sharing unknowns, at the solution or where the solver stopped; one
+  that reads no unknown, e.g. a level line between two expressions, counts as implied).
 
 ## Precision: the geometry kernel (`crates/cad/src/kernel.rs`)
 
@@ -671,9 +741,14 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
 4. Edit commands: move, copy, mirror, offset, trim, extend, fillet, join, explode, match
    properties; hatch (by point); angular dimensions, rows and chains. *Done* (described under
    stage 3).
-5. Driving dimensions and geometric constraints bound to parameters (solver).
+5. Driving dimensions and geometric constraints bound to parameters (solver). *Model and solver
+   done (crate)*: `Drawing::constraints`, `solve_constraints`, called by `resolve` (see
+   **Constraints and driving dimensions**); constraints arrive in documents through `cad.set`.
+   Still to do: the commands (`cad.constrain` …) and the editor's tools and symbols.
 
 ## Revision history
+
+- 2026-11-30: geometric constraints and driving dimensions in the model (`Drawing::constraints`, canonical JSON read leniently, dropped with the entities they name) and their solver (`Drawing::solve_constraints`: Levenberg-Marquardt with least-norm steps, exact derivatives, sparse Cholesky or CGLS, work and iteration limits, the drawing left as it was when they can't all be met), run by `Drawing::resolve`.
 
 - 2026-11-17: docs brought up to date with the code: status and stages (the editor and its edit commands done, the picture for Word done), the CAD Drawing tab's groups (Block and Underlay), the stage 3 summary no longer lists the first cut's ribbon (Undo, Redo, Select, Precision); Move, Copy, Scale, Rotate and Mirror previews (2026-11-15) described.
 - 2026-11-14: the printed underlay counts in the fitted scale, the scales offered, the page picture and Zoom Fit (`Drawing::under_source`, `with_printed_underlay`; a later source by a second pass); the underlay shows its source's labels as they read there (`freeze_labels`); inherited layers and all styles nested under the source's name (`Layer::from`), following its rename, never renamed, removed only when empty, not printed with an underlay that is not (`print_layers_from`), listed under the drawing's name in the Layer Manager; length parameters in dimensions follow the dimension style (`dim_params`); `{x}` parameter menu beside annotation texts; Dimension line snap (`SnapKind::DimLine`, `snap.dimLine`); right angles picked in their square; the style windows keep the keyboard (the command line no longer takes the focus under them) and line up their fields.
