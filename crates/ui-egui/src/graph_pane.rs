@@ -63,21 +63,35 @@ pub(crate) fn num_field(ui: &mut Ui, key: &str, current: f64, range: std::ops::R
 /// A colour combo: the colour drop-down every colour uses (theme and standard colours, Recent
 /// Colors, More Colors…).
 pub(crate) fn color_combo(ui: &mut Ui, key: &str, theme: &[wordcraft_doc::Rgb], current: [u8; 3]) -> Option<[u8; 3]> {
-    let name = COLORS
+    color_combo_named(ui, key, theme, current, &color_name(current))
+}
+
+/// A colour's name in a colour combo: a standard colour's, else its hex code.
+pub(crate) fn color_name(current: [u8; 3]) -> String {
+    COLORS
         .iter()
         .find(|(c, _)| *c == current)
-        .map_or_else(|| format!("#{:02x}{:02x}{:02x}", current[0], current[1], current[2]), |(_, n)| tl!(n).to_string());
+        .map_or_else(|| format!("#{:02x}{:02x}{:02x}", current[0], current[1], current[2]), |(_, n)| tl!(n).to_string())
+}
+
+/// [`color_combo`] with `name` written beside its swatch (the colour's name, shortened to fit).
+pub(crate) fn color_combo_named(ui: &mut Ui, key: &str, theme: &[wordcraft_doc::Rgb], current: [u8; 3], name: &str) -> Option<[u8; 3]> {
     let now = wordcraft_doc::Rgb(current[0], current[1], current[2]);
-    match crate::color_palette::color_button(ui, ("graph_color", key), theme, Some(now), &name, &Default::default())? {
+    match crate::color_palette::color_button(ui, ("graph_color", key), theme, Some(now), name, &Default::default())? {
         crate::color_palette::ButtonPick::Color(c) => Some([c.0, c.1, c.2]),
         crate::color_palette::ButtonPick::Top(_) => None,
     }
 }
 
 pub(crate) fn style_combo(ui: &mut Ui, key: &str, current: &str) -> Option<&'static str> {
+    style_combo_sized(ui, key, current, 130.0)
+}
+
+/// [`style_combo`] `width` points wide.
+pub(crate) fn style_combo_sized(ui: &mut Ui, key: &str, current: &str, width: f32) -> Option<&'static str> {
     let mut out = None;
     let label = STYLES.iter().find(|(k, _)| *k == current).map_or("Continuous", |(_, l)| l);
-    craft_ui::ComboBox::from_id_salt(("graph_style", key)).selected_text(tl!(label)).width(130.0).show_ui(ui, |ui| {
+    craft_ui::ComboBox::from_id_salt(("graph_style", key)).selected_text(tl!(label)).width(width).show_ui(ui, |ui| {
         for (k, l) in STYLES {
             if ui.selectable_label(k == current, tl!(l)).clicked() {
                 out = Some(k);

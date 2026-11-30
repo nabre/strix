@@ -1885,6 +1885,9 @@ fn state(s: &Session, e: usize) -> Value {
                     let cs = it.answer.map(|r| choices(s, r)).unwrap_or_default();
                     let rats = it.answer.map(|r| rationales_of(s, r)).unwrap_or_default();
                     o.insert("trueFalse".into(), json!(it.settings.true_false || is_tf_choices(&cs)));
+                    // Answered on the statement's line: no shuffling, no notes per option (True
+                    // and False written as options of their own have both).
+                    o.insert("inline".into(), json!(it.settings.true_false));
                     o.insert("shuffleChoices".into(), json!(it.settings.shuffle_choices));
                     o.insert("choices".into(), json!(cs.iter().map(|c| c.0.clone()).collect::<Vec<_>>()));
                     o.insert("rationales".into(), json!(rats));
@@ -2875,6 +2878,31 @@ mod tests {
         let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 2, "type": "trueFalse"}));
         assert_eq!(st["questions"][1]["trueFalse"], true);
         assert_eq!(st["questions"][1]["choices"], json!(["Vero", "Falso"]));
+    }
+
+    /// Found in review (card 3): a multiple choice whose options are True and False on lines of
+    /// their own is reported as true or false, yet it shuffles and takes notes per option like
+    /// any multiple choice; `inline` tells it from a true or false question answered on its
+    /// statement's line, which does neither, so Question Settings offers each what it uses.
+    #[test]
+    fn true_false_options_on_their_own_lines_are_not_inline() {
+        let mut s = session();
+        run(
+            &mut s,
+            "exercise.insert",
+            json!({"kind": "choice", "questions": [
+                {"text": "Il ferro è un metallo?", "choices": ["Vero", "Falso"], "correct": 1},
+                {"text": "L'aria è un solido.", "type": "trueFalse", "correct": 2}
+            ]}),
+        );
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        let (lines, inline) = (&st["questions"][0], &st["questions"][1]);
+        assert_eq!((&lines["trueFalse"], &lines["inline"]), (&json!(true), &json!(false)), "{st}");
+        assert_eq!((&inline["trueFalse"], &inline["inline"]), (&json!(true), &json!(true)), "{st}");
+        // What the options on their own lines use works: they shuffle and keep their notes.
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "shuffleChoices": true, "rationales": ["Sì", null]}));
+        assert_eq!(st["questions"][0]["shuffleChoices"], true, "{st}");
+        assert_eq!(st["questions"][0]["rationales"], json!(["Sì", null]), "{st}");
     }
 
     #[test]
