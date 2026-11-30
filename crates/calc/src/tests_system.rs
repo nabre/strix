@@ -280,10 +280,29 @@ fn a_singular_nonlinear_system_defines_nothing() {
     let results = run(&["x + y = 2.1", "(x + y − 2.1)^2 = 0", "x ="]);
     assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
     assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
-    // At the edge of an equation's domain the rank cannot be told: nothing is defined.
+    // At the edge of an equation's domain, read from the side where it is defined, the two
+    // equations still say the same: a family, nothing is defined.
     let results = run(&["x + y = 2.1", "sqrt(x + y − 2.1) = 0", "x ="]);
     assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
     assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+    let results = run(&["x − y = 2.1", "sqrt(x − y − 2.1) = 0", "x ="]);
+    assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
+    assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+}
+
+#[test]
+fn a_unique_root_at_the_edge_of_a_domain_is_kept() {
+    // Only x = 1, y = 1.1 for 1 ≤ x < 1.5; the first equation's slope is infinite there.
+    let results = run(&["sqrt(x − 1) + y = 1.1", "x + y = 2.1; x < 1.5", "x =", "y ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert!(results[1].numeric);
+    assert!(approx(value(&results[2]).value, 1.0), "{:?}", results[2]);
+    assert!(approx(value(&results[3]).value, 1.1), "{:?}", results[3]);
+    // A finite slope from the one side where the equation is defined.
+    let results = run(&["sqrt(x − 1)^2 + y = 1.1", "x + 2·y = 3.2", "x =", "y ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert!(approx(value(&results[2]).value, 1.0), "{:?}", results[2]);
+    assert!(approx(value(&results[3]).value, 1.1), "{:?}", results[3]);
 }
 
 #[test]

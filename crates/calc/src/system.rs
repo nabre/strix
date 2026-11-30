@@ -63,6 +63,17 @@ const PRECISE: f64 = 1e-9;
 /// Most undamped Newton steps polishing a solution before its regularity is judged.
 const MAX_POLISH: usize = 12;
 
+/// The smallest step, beside an unknown's size, read at the edge of the equations' domain
+/// ([`System::edge_sensitivities`]).
+const EDGE_STEP: f64 = 1e-7;
+
+/// Relative size under which an entry of the sensitivities read at the edge of the equations'
+/// domain counts as zero.
+const EDGE_RANK: f64 = 1e-6;
+
+/// Most evaluations finding one step at the edge of the equations' domain.
+const MAX_EDGE_SEARCH: usize = 64;
+
 /// An equation of a system: its sides, with the calls of user functions opened, and the values
 /// of the parameters it read where it was written.
 #[derive(Debug, Clone, PartialEq)]
@@ -1040,7 +1051,11 @@ impl<'a> System<'a> {
     fn regular(&self, u: Vec<f64>, scales: &[f64]) -> Result<Option<Vec<f64>>, CalcError> {
         let u = self.polish(u)?;
         let n = u.len();
-        let Some(Sensitivity { rows, tol, jacobian, residuals }) = self.sensitivities(&u, scales)? else { return Ok(None) };
+        let sensitivity = match self.sensitivities(&u, scales)? {
+            Some(s) => Some(s),
+            None => self.edge_sensitivities(&u, scales)?,
+        };
+        let Some(Sensitivity { rows, tol, jacobian, residuals }) = sensitivity else { return Ok(None) };
         if rank_plain(rows, n, tol) < n {
             return Ok(None);
         }
@@ -1154,6 +1169,137 @@ impl<'a> System<'a> {
             })
             .collect();
         Ok(Some(Sensitivity { rows, tol, jacobian, residuals: r0.iter().map(|r| r.0).collect() }))
+    }
+
+    /// The equations' sensitivities at `u` read from one side, for a solution at the edge of
+    /// their domain, where a centred sample fails ([`Self::sensitivities`] gives `None`):
+    /// `sqrt(x − 1) + y = 1.1` at `x = 1` is defined only for `x ≥ 1`, and its slope there is
+    /// infinite. `None` when the equations fail to evaluate on both sides of an unknown, or
+    /// between the steps read.
+    ///
+    /// A derivative from one side cannot be trusted where the slope is infinite, and its size
+    /// depends on the step, so the steps of different unknowns could not be compared. Each row
+    /// is read instead by the steps that move its equation by the same amount (the most it
+    /// moves for a step of [`EDGE_STEP`] times an unknown's size): each entry is that amount over
+    /// its step, so for an equation that depends on the unknowns through one combination of them
+    /// (`sqrt(x + y − 2.1)`), however steep, the row is that combination's coefficients, and two
+    /// equations saying the same give proportional rows. An unknown that never moves the
+    /// equation by that amount within 1 % of its size counts by its secant over that step.
+    /// Rows are scaled to their largest entry; the error is [`EDGE_RANK`]. The derivatives are
+    /// one-sided differences over the smallest step.
+    fn edge_sensitivities(&self, u: &[f64], scales: &[f64]) -> Result<Option<Sensitivity>, CalcError> {
+        let eval = |at: &[f64]| match self.residuals(at) {
+            Ok(r) => Ok(Some(r)),
+            Err(e) if fatal(&e) => Err(e),
+            Err(_) => Ok(None),
+        };
+        // The point `step` away from `u` along unknown `j`, with the step actually taken.
+        let moved = |j: usize, step: f64| {
+            let mut p = u.to_vec();
+            let mut taken = 0.0;
+            if let (Some(x), Some(v)) = (p.get_mut(j), u.get(j)) {
+                *x += step;
+                taken = *x - v;
+            }
+            (p, taken)
+        };
+        let Some(r0) = eval(u)? else { return Ok(None) };
+        let (m, n) = (r0.len(), u.len());
+        let mut jacobian = vec![vec![0.0; n]; m];
+        // For each unknown: the side read, the steps taken and the changes they make.
+        let mut columns = Vec::with_capacity(n);
+        for (j, (v, s)) in u.iter().zip(scales).enumerate() {
+            let size = v.abs().max(*s);
+            let mut found = None;
+            for side in [1.0, -1.0] {
+                let (near, near_step) = moved(j, side * EDGE_STEP * size);
+                let (far, far_step) = moved(j, side * 1e-2 * size);
+                if let (Some(rn), Some(rf)) = (eval(&near)?, eval(&far)?)
+                    && near_step != 0.0
+                    && far_step != 0.0
+                {
+                    found = Some((side, size, near_step, rn, far_step, rf));
+                    break;
+                }
+            }
+            let Some(column) = found else { return Ok(None) };
+            let (_, _, near_step, rn, _, _) = &column;
+            for (row, (a, b)) in jacobian.iter_mut().zip(rn.iter().zip(&r0)) {
+                if let Some(c) = row.get_mut(j) {
+                    *c = (a.0 - b.0) / near_step;
+                }
+            }
+            columns.push(column);
+        }
+        let mut rows = vec![vec![0.0; n]; m];
+        for (i, (row, base)) in rows.iter_mut().zip(&r0).enumerate() {
+            let change = |r: &[(f64, f64)]| r.get(i).map_or(0.0, |x| x.0) - base.0;
+            let target = columns.iter().map(|(_, _, _, rn, _, _)| change(rn).abs()).fold(0.0f64, f64::max);
+            // An equation that does not move beyond its rounding pins nothing down.
+            if !target.is_normal() || target <= 64.0 * f64::EPSILON * base.1 {
+                continue;
+            }
+            for (j, (entry, (side, size, near_step, rn, far_step, rf))) in row.iter_mut().zip(&columns).enumerate() {
+                let (near, far) = (change(rn), change(rf));
+                let (moved_by, step) = if near.abs() >= target {
+                    (near, *near_step)
+                } else if far.abs() < target || !far.is_finite() {
+                    (far, *far_step)
+                } else {
+                    // The step between the two where the equation moves by `target`, found on
+                    // the logarithms of the step and of the change.
+                    let ln = |d: f64| if d == 0.0 { f64::NEG_INFINITY } else { (d.abs() / target).ln() };
+                    let (mut lo, mut hi) = ((near_step.abs()).ln(), (far_step.abs()).ln());
+                    let (mut f_lo, mut f_hi) = (ln(near), ln(far));
+                    let mut best = (far, *far_step);
+                    let mut keep = 0i8;
+                    for _ in 0..MAX_EDGE_SEARCH {
+                        let t = if f_lo.is_finite() && f_hi.is_finite() && f_hi > f_lo {
+                            let mut f_l = f_lo;
+                            let mut f_h = f_hi;
+                            // Illinois: halve the end kept twice in a row.
+                            if keep >= 2 {
+                                f_h *= 0.5;
+                            } else if keep <= -2 {
+                                f_l *= 0.5;
+                            }
+                            (lo - f_l * (hi - lo) / (f_h - f_l)).clamp(lo, hi)
+                        } else {
+                            0.5 * (lo + hi)
+                        };
+                        let (p, taken) = moved(j, side * t.exp());
+                        let Some(rt) = eval(&p)? else { return Ok(None) };
+                        let d = change(&rt);
+                        let f = ln(d);
+                        best = (d, taken);
+                        if f.abs() <= 1e-13 || hi - lo <= 1e-13 || taken == 0.0 {
+                            break;
+                        }
+                        if f < 0.0 {
+                            lo = t;
+                            f_lo = f;
+                            keep = if keep > 0 { keep + 1 } else { 1 };
+                        } else {
+                            hi = t;
+                            f_hi = f;
+                            keep = if keep < 0 { keep - 1 } else { -1 };
+                        }
+                    }
+                    best
+                };
+                if step != 0.0 && moved_by.is_finite() {
+                    // The amount over the step (signed by the change, the step's side
+                    // included), times the unknown's size so that the units cancel.
+                    let amount = if moved_by.abs() >= target { target.copysign(moved_by) } else { moved_by };
+                    *entry = amount / step * size;
+                }
+            }
+            let largest = row.iter().fold(0.0f64, |a, e| a.max(e.abs()));
+            if largest.is_normal() {
+                row.iter_mut().for_each(|e| *e /= largest);
+            }
+        }
+        Ok(Some(Sensitivity { rows, tol: EDGE_RANK, jacobian, residuals: r0.iter().map(|r| r.0).collect() }))
     }
 
     /// The starting points: each unknown at its typical size times 1, 10, 0.1… with signs in
