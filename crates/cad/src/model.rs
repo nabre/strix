@@ -1164,29 +1164,32 @@ impl Drawing {
         // What is read can always be saved and read back: the canonical form can be larger than
         // what was read (references to parts written explicitly, numbers in full), so the limit
         // holds for what would be saved. Past it, refused, never cut short in silence.
-        d.check_saved_size()?;
+        d.save_json()?;
         Ok(d)
     }
 
-    /// Whether the drawing, saved ([`Drawing::to_json`]), is within [`MAX_JSON_BYTES`] and so
-    /// reads back; else why not. Check before saving a drawing that grew in memory.
-    pub fn check_saved_size(&self) -> Result<(), String> {
-        let mut safe = self.clone();
-        safe.sanitize();
-        let size = serde_json::to_vec(&safe).map_or(usize::MAX, |v| v.len());
-        if size > MAX_JSON_BYTES {
+    /// The canonical JSON ([`Drawing::to_json`]) if it is within [`MAX_JSON_BYTES`], and so
+    /// reads back; else why not, and nothing to write. Saving goes through this: a drawing that
+    /// grew in memory past the limit is refused before it replaces the one saved.
+    pub fn save_json(&self) -> Result<String, String> {
+        let json = self.to_json();
+        if json.is_empty() {
+            return Err("the drawing can't be written".to_string());
+        }
+        if json.len() > MAX_JSON_BYTES {
             return Err(format!(
                 "a drawing is at most {} MB once saved; this one would be {:.1} MB",
                 MAX_JSON_BYTES >> 20,
-                size as f64 / (1 << 20) as f64
+                json.len() as f64 / (1 << 20) as f64
             ));
         }
-        Ok(())
+        Ok(json)
     }
 
-    /// The canonical JSON: the same drawing always gives the same bytes, and they always read
-    /// back. It is written made safe first: a number an edit left non-finite would be written
-    /// `null`, and the saved drawing would no longer open.
+    /// The canonical JSON: the same drawing always gives the same bytes. It is written made
+    /// safe first: a number an edit left non-finite would be written `null`, and the saved
+    /// drawing would no longer open. Bytes past [`MAX_JSON_BYTES`] don't read back: to save,
+    /// use [`Drawing::save_json`], which refuses them.
     pub fn to_json(&self) -> String {
         let mut safe = self.clone();
         safe.sanitize();

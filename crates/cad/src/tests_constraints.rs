@@ -929,12 +929,30 @@ fn what_is_read_can_be_saved_and_read_back() {
     let json = dr.to_json();
     assert!(json.len() > drawing(600).len() && json.len() <= MAX_JSON_BYTES, "{}", json.len());
     assert_eq!(d(&json).to_json(), json);
-    assert!(dr.check_saved_size().is_ok());
-    // A drawing grown in memory past the limit says so before it is saved.
+    assert_eq!(dr.save_json().as_deref(), Ok(json.as_str()));
+}
+
+/// Review 17: a drawing grown in memory past the limit (1,200 more constraints, distinct ids,
+/// on the same valid references) is refused by the save, with why, never written to bytes that
+/// don't read back; within it, the save is the canonical JSON.
+#[test]
+fn saving_a_drawing_grown_past_the_limit_fails() {
+    let id = "\\".repeat(64);
+    let json_id = id.replace('\\', "\\\\");
+    let refs = vec![format!(r#""{json_id}.a""#); 24].join(",");
+    let cs: Vec<String> = (0..600).map(|_| format!(r#"{{"type":"fixed","on":[{refs}]}}"#)).collect();
+    let dr = d(&format!(r#"{{"entities":[{{"id":"{json_id}","type":"line","a":[0,0],"b":[10,0]}}],"constraints":[{}]}}"#, cs.join(",")));
     let mut grown = dr.clone();
     let more = grown.constraints[0].clone();
-    grown.constraints.extend(std::iter::repeat_n(more, 1199));
-    assert!(grown.check_saved_size().is_err());
+    grown.constraints.extend((0..1200).map(|k| Constraint { id: format!("g{k}"), ..more.clone() }));
+    let err = grown.save_json().unwrap_err();
+    assert!(err.contains("once saved"), "{err}");
+    // What the save refuses is what reading would refuse.
+    assert!(Drawing::from_json(&grown.to_json()).is_err());
+    // Back within the limit: saved, and read back to the same bytes.
+    grown.constraints.truncate(600);
+    let json = grown.save_json().unwrap();
+    assert_eq!(d(&json).to_json(), json);
 }
 
 /// Review 19: a line of no length has no direction, so no point lies on it: a coincidence or a
