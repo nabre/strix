@@ -164,6 +164,14 @@ pub enum CalcError {
     /// The equations of a system are as many as its unknowns but not independent (`x + y = 1`,
     /// `2·x + 2·y = 2`): one more is needed.
     Dependent(Vec<String>),
+    /// A system with more equations than unknowns (`x + y = 1`, `2·x + 2·y = 2`, `x − y = 0`):
+    /// the extra equations are to be removed.
+    Overdetermined {
+        /// The system's unknowns.
+        unknowns: Vec<String>,
+        /// The system's equations.
+        equations: usize,
+    },
     /// No values of a system's unknowns were found that satisfy all its equations (and the
     /// conditions on them).
     NoSystemSolution(Vec<String>),
@@ -249,6 +257,12 @@ impl fmt::Display for CalcError {
             CalcError::Dependent(names) => {
                 write!(f, "the equations in {} are not independent: one says what another says, so one more is needed", names.join(", "))
             }
+            CalcError::Overdetermined { unknowns, equations } => write!(
+                f,
+                "overdetermined: {equations} equations for {} unknowns ({}); remove the equations that are too many",
+                unknowns.len(),
+                unknowns.join(", ")
+            ),
             CalcError::NoSystemSolution(names) => write!(f, "no values of {} found that solve the equations together", names.join(", ")),
             CalcError::SystemTooLarge { limit } => write!(f, "a system of equations takes at most {limit} equations and {limit} unknowns"),
             CalcError::CheckFailed(text) => write!(f, "the check fails: {text}"),

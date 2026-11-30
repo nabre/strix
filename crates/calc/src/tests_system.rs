@@ -99,10 +99,56 @@ fn a_lone_equation_with_two_unknowns_waits_without_stopping_the_sheet() {
     assert_eq!(results[1].display, None);
     assert_eq!(results[1].error, Some(CalcError::Underdetermined(vec!["x".into(), "y".into()])));
     assert_eq!(results[3].display.as_deref(), Some("A = 8 m²"));
-    // Names alone are a relation written out, never part of a system.
+    // Names alone are a relation written out: alone, never a system of their own.
     let results = run(&["x = y", "y = 2·x"]);
     assert_eq!(results[0].error, Some(CalcError::Underdetermined(vec!["x".into(), "y".into()])));
     assert_eq!(results[1].error, Some(CalcError::Underdetermined(vec!["y".into(), "x".into()])));
+}
+
+#[test]
+fn a_relation_of_names_completes_a_waiting_system() {
+    let results = run(&["x + y = 10", "x = y", "x =", "y ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert_eq!(results[1].display.as_deref(), Some("x = y ⇒ x = 5; y = 5"));
+    assert_eq!(results[2].display.as_deref(), Some("x = 5"));
+    assert_eq!(results[3].display.as_deref(), Some("y = 5"));
+}
+
+#[test]
+fn an_equation_of_one_unknown_completes_a_waiting_system() {
+    let results = run(&["x + y = 10", "2·x = 4", "y ="]);
+    assert_eq!(results[0].error, None, "{:?}", results[0]);
+    assert_eq!(results[1].display.as_deref(), Some("2·x = 4 ⇒ x = 2; y = 8"));
+    assert_eq!(results[2].display.as_deref(), Some("y = 8"));
+    // One that does not complete its system is solved alone, and the system waits on.
+    let results = run(&["x + y + z = 6", "x = 1", "y − z = 1", "z ="]);
+    assert_eq!(results[1].kind, RegionKind::Definition);
+    assert_eq!(results[2].display.as_deref(), Some("y − z = 1 ⇒ y = 3; z = 2"));
+    assert_eq!(results[3].display.as_deref(), Some("z = 2"));
+}
+
+#[test]
+fn a_waiting_equation_keeps_the_values_it_was_written_with() {
+    let results = run(&["d := 10", "x + y = d", "d := 20", "x − y = 2", "x =", "y ="]);
+    assert_eq!(results[3].display.as_deref(), Some("x − y = 2 ⇒ x = 6; y = 4"));
+    assert_eq!(results[4].display.as_deref(), Some("x = 6"));
+    assert_eq!(results[5].display.as_deref(), Some("y = 4"));
+    // A user function redefined in between: the waiting equation keeps the one it called.
+    let results = run(&["f(t) = 2·t", "f(x) + y = 10", "f(t) = 3·t", "x − y = 2"]);
+    assert_eq!(results[3].display.as_deref(), Some("x − y = 2 ⇒ x = 4; y = 2"));
+}
+
+#[test]
+fn a_large_constant_term_does_not_hide_the_coefficients() {
+    let results = run(&["x + y = 1e20", "x − y = 0", "x ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert!(!results[1].numeric);
+    let mut sheet = Worksheet::new(Options::default());
+    sheet.eval_statement("x + y = 1e20");
+    sheet.eval_statement("x − y = 0");
+    let x = sheet.scope().get("x").and_then(Value::scalar).expect("x");
+    let y = sheet.scope().get("y").and_then(Value::scalar).expect("y");
+    assert!(approx(x.value, 5e19) && approx(y.value, 5e19), "{x:?} {y:?}");
 }
 
 #[test]
@@ -113,19 +159,49 @@ fn inconsistent_equations_are_an_error_on_each_and_define_nothing() {
     }
     assert!(results[0].error.as_ref().is_some_and(|e| e.to_string().contains("contradict")));
     assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
-    // Dependent equations wait for one more, which completes them.
+    // Fewer equations than unknowns already contradicting each other: an error on both.
+    let results = run(&["x + y + z = 1", "x + y + z = 2"]);
+    for r in &results {
+        assert_eq!(r.error, Some(CalcError::Inconsistent(vec!["x".into(), "y".into(), "z".into()])), "{r:?}");
+    }
+    // Dependent equations say so and wait for one more.
     let mut sheet = Worksheet::new(Options::default());
     sheet.eval_statement("x + y = 1");
     let second = sheet.eval_statement("2·x + 2·y = 2");
     assert_eq!(second.error, Some(CalcError::Dependent(vec!["x".into(), "y".into()])));
     assert!(second.error.as_ref().is_some_and(|e| e.to_string().contains("not independent")));
-    let third = sheet.eval_statement("x − y = 0");
-    assert_eq!(third.error, None, "{third:?}");
-    assert_eq!(third.display.as_deref(), Some("x − y = 0 ⇒ x = 0.5; y = 0.5"));
-    assert_eq!(sheet.revisions().iter().map(|(i, r)| (*i, r.error.clone())).collect::<Vec<_>>(), vec![(0, None), (1, None)]);
     // With nothing after them, they stay underdetermined.
     let results = run(&["x + y = 1", "2·x + 2·y = 2"]);
     assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
+}
+
+#[test]
+fn more_equations_than_unknowns_are_reported_on_each() {
+    let results = run(&["x + y = 1", "2·x + 2·y = 2", "x − y = 0", "x ="]);
+    let over = CalcError::Overdetermined { unknowns: vec!["x".into(), "y".into()], equations: 3 };
+    for r in &results[..3] {
+        assert_eq!(r.error.as_ref(), Some(&over), "{r:?}");
+    }
+    assert!(over.to_string().starts_with("overdetermined"));
+    assert_eq!(results[3].error, Some(CalcError::UnknownName("x".into())));
+    // Too many and contradicting: inconsistent.
+    let results = run(&["x + y = 1", "2·x + 2·y = 2", "x + y = 3"]);
+    assert!(matches!(results[2].error, Some(CalcError::Inconsistent(_))), "{:?}", results[2].error);
+}
+
+#[test]
+fn a_singular_nonlinear_system_defines_nothing() {
+    let results = run(&["x^2 + y^2 = 25", "x^2 + y^2 = 25", "x =", "y ="]);
+    for r in &results[..2] {
+        assert!(matches!(r.error, Some(CalcError::Underdetermined(_))), "{r:?}");
+    }
+    assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+    assert_eq!(results[3].error, Some(CalcError::UnknownName("y".into())));
+    let mut sheet = Worksheet::new(Options::default());
+    sheet.eval_statement("x^2 + y^2 = 25");
+    let second = sheet.eval_statement("x^2 + y^2 = 25");
+    assert!(matches!(second.error, Some(CalcError::Dependent(_))), "{:?}", second.error);
+    assert!(sheet.scope().get("x").is_none() && sheet.scope().get("y").is_none());
 }
 
 #[test]
@@ -147,6 +223,11 @@ fn each_unknown_gets_its_own_dimension() {
     assert_eq!(results[1].error, None, "{:?}", results[1]);
     assert!(results[1].numeric);
     assert_eq!(results[1].display.as_deref(), Some("F = 3 kN/m·x; x > 0 ⇒ F = 6 kN; x = 2 m"));
+    // Dimensions that only both equations together settle (x³ and y² of a length).
+    let results = run(&["x·y = 12 m^5", "x/y = 3 m; x > 0", "x =", "y ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
+    assert_eq!(results[2].display.as_deref(), Some("x = 6 m³"));
+    assert_eq!(results[3].display.as_deref(), Some("y = 2 m²"));
     // Unknowns of a different kind in each equation.
     let results = run(&["v·τ = 100 m", "v = 5 m/s + 0 m/s²·τ", "τ =", "v ="]);
     assert_eq!(results[1].error, None, "{:?}", results[1]);
@@ -160,13 +241,27 @@ fn hostile_systems_are_errors_never_panics() {
     let big = (1..=9).map(|k| format!("x_{k}")).collect::<Vec<_>>().join(" + ") + " = 1";
     let results = run(&[&big, &big]);
     assert_eq!(results[0].error, Some(CalcError::SystemTooLarge { limit: 8 }));
-    // Nine equations sharing the eight unknowns of a waiting system.
-    let mut many: Vec<String> = (1..=8).map(|k| format!("x_{k} + x_{} = {k}", k % 8 + 1)).collect();
-    many.push("x_1 − x_2 = 3".to_string());
-    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
-    for r in run(&refs) {
-        assert!(r.value.is_none() || r.error.is_none(), "{r:?}");
+    // Eight equations of eight unknowns that wait (they are not independent), then a ninth:
+    // the system is too large, on every equation of it.
+    let sum = (1..=8).map(|k| format!("x_{k}")).collect::<Vec<_>>().join(" + ") + " = 1";
+    let mut many = vec![sum.as_str(); 8];
+    many.push("x_1 − x_2 = 3");
+    let mut sheet = Worksheet::new(Options::default());
+    let waiting: Vec<RegionResult> = many.iter().take(8).map(|s| sheet.eval_statement(s)).collect();
+    assert!(matches!(waiting[6].error, Some(CalcError::Pending { .. })), "{:?}", waiting[6].error);
+    assert!(matches!(waiting[7].error, Some(CalcError::Dependent(_))), "{:?}", waiting[7].error);
+    let results = run(&many);
+    assert_eq!(results.len(), 9);
+    for r in &results {
+        assert_eq!(r.error, Some(CalcError::SystemTooLarge { limit: 8 }), "{r:?}");
+        assert!(r.value.is_none());
     }
+    // A function whose calls multiply when opened: an error, and the sheet goes on.
+    let body = ["f(t)"; 8].join(" + ");
+    let def = format!("f(t) = {body}");
+    let results = run(&[&def, "f(x) + y = 1", "x − y = 0", "a = 2", "a ="]);
+    assert_eq!(results[1].error, Some(CalcError::TooMuchWork), "{:?}", results[1]);
+    assert_eq!(results[4].display.as_deref(), Some("a = 2"));
     // Coefficients that are not finite numbers.
     for statements in [
         ["x + y = ∞", "x − y = 1"],
@@ -206,4 +301,13 @@ fn the_waiting_list_is_bounded() {
     assert!(matches!(results[0].error, Some(CalcError::Pending { .. })));
     assert!(matches!(results[79].error, Some(CalcError::Underdetermined(_))));
     assert_eq!(sheet.finish().len(), 64);
+    // A full list still lets a waiting system be completed, which frees its place.
+    let mut statements: Vec<String> = (0..64).map(|k| format!("a_{k} + b_{k} = 10")).collect();
+    statements.push("a_0 − b_0 = 2".to_string());
+    statements.push("c + d = 1".to_string());
+    let refs: Vec<&str> = statements.iter().map(String::as_str).collect();
+    let mut sheet = Worksheet::new(Options::default());
+    let results: Vec<RegionResult> = refs.iter().map(|s| sheet.eval_statement(s)).collect();
+    assert_eq!(results[64].display.as_deref(), Some("a_0 − b_0 = 2 ⇒ a_0 = 6; b_0 = 4"));
+    assert!(matches!(results[65].error, Some(CalcError::Pending { .. })), "{:?}", results[65].error);
 }
