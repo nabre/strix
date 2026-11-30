@@ -302,12 +302,32 @@ enum Line {
 pub struct Worksheet {
     pub(crate) scope: Scope,
     pub(crate) opts: Options,
+    /// Equations with several unknowns waiting for the ones that complete their system.
+    pub(crate) pending: Vec<crate::system::Pending>,
+    /// Statements evaluated so far: the index of the next one.
+    pub(crate) statements: usize,
+    /// Earlier statements the last one changed ([`Self::revisions`]).
+    pub(crate) revised: Vec<(usize, RegionResult)>,
 }
 
 /// Evaluates `statements` in order with one shared scope (see [`Worksheet::eval_statement`]).
 pub fn evaluate(statements: &[&str], opts: &Options) -> Vec<RegionResult> {
     let mut sheet = Worksheet::new(*opts);
-    statements.iter().map(|s| sheet.eval_statement(s)).collect()
+    let mut results: Vec<RegionResult> = Vec::with_capacity(statements.len());
+    for s in statements {
+        results.push(sheet.eval_statement(s));
+        for (i, r) in sheet.revised.drain(..) {
+            if let Some(slot) = results.get_mut(i) {
+                *slot = r;
+            }
+        }
+    }
+    for (i, r) in sheet.finish() {
+        if let Some(slot) = results.get_mut(i) {
+            *slot = r;
+        }
+    }
+    results
 }
 
 impl Worksheet {
@@ -315,7 +335,7 @@ impl Worksheet {
     pub fn new(opts: Options) -> Self {
         let mut scope = Scope::new();
         scope.uncertainty = opts.uncertainty;
-        Worksheet { scope, opts }
+        Worksheet { scope, opts, ..Worksheet::default() }
     }
 
     /// Changes the evaluation and number-format options for subsequent statements.
@@ -805,6 +825,8 @@ impl Worksheet {
     /// With [`Layout::Lines`] what follows the statement goes in [`RegionResult::steps`], one
     /// line each; with [`Layout::Inline`] it is written after it in [`RegionResult::display`].
     pub fn eval_statement(&mut self, text: &str) -> RegionResult {
+        self.revised.clear();
+        self.statements = self.statements.saturating_add(1);
         let mut result = self.statement(text);
         // Lines: a result after `⇒` (a solved unknown, a check's values, an error) goes under the
         // statement.
@@ -1737,8 +1759,100 @@ impl Worksheet {
                 }
                 result
             }
-            _ => RegionResult { error: Some(CalcError::Underdetermined(unknowns.clone())), ..RegionResult::not_calc() },
+            _ => self.system(&lhs, &rhs, unknowns.clone(), extra, (full_label.unwrap_or_else(|| text.trim()), tail)),
         }
+    }
+
+    /// An equation with several unknowns (`x + y = 10 m`): it waits until the equations that
+    /// follow make as many as its system's unknowns, then they are solved together and every
+    /// unknown is defined, shown after this equation (`x − y = 2 m ⇒ x = 6 m; y = 4 m`). One
+    /// with no datum (`x = y`) is left as written. `shown`: the statement as written and the
+    /// stale result after its `⇒`.
+    fn system(&mut self, lhs: &Expr, rhs: &Expr, unknowns: Vec<String>, extra: &[DomainConstraint], shown: (&str, Option<&str>)) -> RegionResult {
+        use crate::system::{MAX_PENDING, MAX_SYSTEM, Pending, Plan, has_data, plan};
+        let (prefix, tail) = shown;
+        let defined = |n: &str| self.scope.get(n).is_some();
+        if !has_data(lhs, &defined) && !has_data(rhs, &defined) || self.pending.len() >= MAX_PENDING {
+            return RegionResult { error: Some(CalcError::Underdetermined(unknowns)), ..RegionResult::not_calc() };
+        }
+        // While it waits or fails, a stale result after `⇒` is cleared.
+        let cleared = tail.map(|_| prefix.to_string());
+        let failed = |err: CalcError| RegionResult { error: Some(err), display: cleared.clone(), ..RegionResult::not_calc() };
+        let waiting: Vec<Vec<String>> = self.pending.iter().map(|p| self.unknowns(&p.lhs, &p.rhs)).collect();
+        let entry = Pending {
+            index: self.statements.saturating_sub(1),
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+            constraints: extra.to_vec(),
+            unknowns,
+            display: cleared.clone(),
+        };
+        let (members, names) = match plan(&waiting, &entry.unknowns) {
+            Plan::TooLarge => return failed(CalcError::SystemTooLarge { limit: MAX_SYSTEM }),
+            Plan::Wait { unknowns, equations } => {
+                self.pending.push(entry);
+                return failed(CalcError::Pending { unknowns, equations });
+            }
+            Plan::Solve { members, unknowns } => (members, unknowns),
+        };
+        let system: Vec<&Pending> = members.iter().filter_map(|&i| self.pending.get(i)).chain([&entry]).collect();
+        let equations: Vec<(Expr, Expr)> = system.iter().map(|p| (p.lhs.clone(), p.rhs.clone())).collect();
+        let mut constraints: Vec<DomainConstraint> = system.iter().flat_map(|p| p.constraints.iter().cloned()).collect();
+        constraints.extend(names.iter().flat_map(|n| self.scope.constraints_for(n).cloned()));
+        let outcome = crate::system::solve(&equations, &names, &self.scope, &constraints);
+        if let Err(err @ CalcError::Dependent(_)) = outcome {
+            // One more equation may complete it: all of them keep waiting.
+            self.pending.push(entry);
+            return failed(err);
+        }
+        let mut index = 0;
+        let (taken, kept): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending).into_iter().partition(|_| {
+            index += 1;
+            members.contains(&(index - 1))
+        });
+        self.pending = kept;
+        let solved = match outcome {
+            Ok(solved) => solved,
+            Err(err) => {
+                let mark = |p: Pending| (p.index, RegionResult { error: Some(err.clone()), display: p.display, ..RegionResult::not_calc() });
+                self.revised.extend(taken.into_iter().map(mark));
+                return failed(err);
+            }
+        };
+        self.revised
+            .extend(taken.into_iter().map(|p| (p.index, RegionResult { kind: RegionKind::Solved, display: p.display, ..RegionResult::not_calc() })));
+        let lines: Vec<String> = solved.values.iter().map(|(name, q)| self.define_solved(name, *q, tail)).collect();
+        let mut result = RegionResult { kind: RegionKind::Solved, numeric: solved.numeric, ..RegionResult::not_calc() };
+        match self.opts.layout {
+            Layout::Inline => result.display = Some(format!("{prefix} ⇒ {}", lines.join("; "))),
+            Layout::Lines => {
+                result.display = Some(prefix.to_string());
+                result.steps = Some(lines);
+            }
+        }
+        result
+    }
+
+    /// Defines unknown `name` of a solved system as `q` (rounded to the format's step) and
+    /// returns how it is shown (`x = 6 m`): in the unit a stale `x = 600 cm` after `⇒` (`tail`)
+    /// asks for, else the automatic one.
+    fn define_solved(&mut self, name: &str, q: Quantity, tail: Option<&str>) -> String {
+        let asked: Vec<Token> = tail
+            .into_iter()
+            .flat_map(|t| t.split(';'))
+            .filter_map(|part| lex(part, self.opts.decimal_comma).ok())
+            .find_map(|tokens| match tokens.as_slice() {
+                [Token { tok: Tok::Ident(n), .. }, Token { tok: Tok::Equals, .. }, rest @ ..] if n == name => Some(rest.to_vec()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let len = tail.map_or(0, |t| t.chars().count());
+        let (mut value, mut display, error) = self.show_value(name, Ok(Value::Scalar(q)), &asked, len, None);
+        if error.is_some() {
+            (value, display, _) = self.show_value(name, Ok(Value::Scalar(q)), &[], 0, None);
+        }
+        self.assign(RegionKind::Solved, name, value.ok_or(CalcError::NotReal), None);
+        display
     }
 
     /// The solution of unknown `x` (worth `v`), as lines of working after the statement:

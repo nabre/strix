@@ -151,6 +151,27 @@ pub enum CalcError {
     NoSolution(String),
     /// An equation with more than one unknown: it cannot be solved, so it is left as written.
     Underdetermined(Vec<String>),
+    /// An equation with several unknowns waiting for the equations that follow: its system is
+    /// solved once there are as many equations as unknowns (`docs/calc.md`, Systems).
+    Pending {
+        /// The unknowns of its system so far.
+        unknowns: Vec<String>,
+        /// The equations of its system so far, this one included.
+        equations: usize,
+    },
+    /// The equations of a system contradict each other (`x + y = 1`, `x + y = 2`).
+    Inconsistent(Vec<String>),
+    /// The equations of a system are as many as its unknowns but not independent (`x + y = 1`,
+    /// `2·x + 2·y = 2`): one more is needed.
+    Dependent(Vec<String>),
+    /// No values of a system's unknowns were found that satisfy all its equations (and the
+    /// conditions on them).
+    NoSystemSolution(Vec<String>),
+    /// A system with more equations or unknowns than the limit (8).
+    SystemTooLarge {
+        /// The limit.
+        limit: usize,
+    },
     /// A check (`σ ≤ f_yd`) that does not hold; the text is the comparison with the values.
     CheckFailed(String),
     /// `∞` used as a value: it is only a limit of an integral.
@@ -215,6 +236,21 @@ impl fmt::Display for CalcError {
             CalcError::NoRow { name, row } => write!(f, "{name} has no row {row}"),
             CalcError::NoSolution(name) => write!(f, "no value of {name} solves the equation"),
             CalcError::Underdetermined(names) => write!(f, "more than one unknown ({}): give values to all but one", names.join(", ")),
+            CalcError::Pending { unknowns, equations } => {
+                let plural = if *equations == 1 { "equation" } else { "equations" };
+                write!(
+                    f,
+                    "pending: {} unknowns ({}) and {equations} {plural} so far; solved with the equations that follow once they are as many",
+                    unknowns.len(),
+                    unknowns.join(", ")
+                )
+            }
+            CalcError::Inconsistent(names) => write!(f, "the equations in {} contradict each other: no values satisfy them all", names.join(", ")),
+            CalcError::Dependent(names) => {
+                write!(f, "the equations in {} are not independent: one says what another says, so one more is needed", names.join(", "))
+            }
+            CalcError::NoSystemSolution(names) => write!(f, "no values of {} found that solve the equations together", names.join(", ")),
+            CalcError::SystemTooLarge { limit } => write!(f, "a system of equations takes at most {limit} equations and {limit} unknowns"),
             CalcError::CheckFailed(text) => write!(f, "the check fails: {text}"),
             CalcError::Infinite => f.write_str("∞ is not a value: it can only be a limit of an integral or what a limit tends to"),
             CalcError::Structure(message) => f.write_str(message),
