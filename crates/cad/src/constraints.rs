@@ -837,6 +837,8 @@ struct System {
     extent: f64,
     /// By constraint, whether it is in the system (else it couldn't be checked).
     checked: Vec<bool>,
+    /// By unknown, whether it is a radius.
+    radius: Vec<bool>,
 }
 
 struct Builder<'a> {
@@ -846,6 +848,8 @@ struct Builder<'a> {
     /// …and every number of the entities it names whole (an arc's angles too), by entity, so a
     /// huge polyline named many times costs one entry.
     fixed_whole: HashSet<usize>,
+    /// The unknowns that are radii.
+    radii: HashSet<usize>,
     index: HashMap<Slot, usize>,
     slots: Vec<Slot>,
     x0: Vec<f64>,
@@ -877,7 +881,10 @@ impl Builder<'_> {
     /// A radius as drawn: its magnitude (an expression's too).
     fn radius(&mut self, s: Slot) -> Q {
         match self.q(s) {
-            Q::V(i) => Q::A(i),
+            Q::V(i) => {
+                self.radii.insert(i);
+                Q::A(i)
+            }
             Q::C(v) => Q::C(v.abs()),
             other => other,
         }
@@ -1074,6 +1081,7 @@ impl System {
             entities,
             fixed: HashSet::new(),
             fixed_whole: HashSet::new(),
+            radii: HashSet::new(),
             index: HashMap::new(),
             slots: Vec::new(),
             x0: Vec::new(),
@@ -1106,7 +1114,8 @@ impl System {
                 eqs.push(Eq { con: *con, vars: f_vars(&f), f, radii });
             }
         }
-        let mut sys = System { slots: b.slots, x0: b.x0, eqs, extent: b.extent, checked };
+        let radius: Vec<bool> = (0..b.slots.len()).map(|i| b.radii.contains(&i)).collect();
+        let mut sys = System { slots: b.slots, x0: b.x0, eqs, extent: b.extent, checked, radius };
         // Two circles' tangency: inside or outside, decided with the tolerance that will judge it.
         let tol = sys.tolerance();
         for eq in &mut sys.eqs {
@@ -1188,25 +1197,52 @@ impl System {
         self.eqs.iter().map(|e| e.value(x)).collect()
     }
 
-    /// Levenberg-Marquardt with least-norm steps, from the drawing as it is.
+    /// Levenberg-Marquardt with least-norm steps, from the drawing as it is. When that meets
+    /// the equations only in a degenerate way (a tangency by a radius shrunk to nothing: the
+    /// least movement may well be there), it tries again from the start with radii a hundred
+    /// times dearer to change than positions, so centres move instead; both tries share the
+    /// iteration and work limits.
     fn solve(&self) -> Outcome {
+        let mut work = 0usize;
+        let first = self.attempt(1.0, MAX_ITERATIONS, &mut work);
+        let n = self.checked.len();
+        let degenerate = first.converged && self.unmet(&first.x, first.tol, n).contains(&true);
+        if !degenerate || !self.radius.contains(&true) {
+            return first;
+        }
+        let second = self.attempt(0.01, MAX_ITERATIONS.saturating_sub(first.iterations), &mut work);
+        let iterations = first.iterations + second.iterations;
+        if second.converged && !self.unmet(&second.x, second.tol, n).contains(&true) {
+            Outcome { iterations, ..second }
+        } else {
+            Outcome { iterations, ..first }
+        }
+    }
+
+    /// One try, at most `max_iterations` steps; radii count `radius_scale` times as far as
+    /// positions in the step's norm (1: plain least norm).
+    fn attempt(&self, radius_scale: f64, max_iterations: usize, work: &mut usize) -> Outcome {
         let tol = self.tolerance();
         let n = self.slots.len();
+        // The step is least-norm in y = x / d: an unknown with a small d moves little.
+        let d: Vec<f64> = (0..n).map(|i| if self.radius.get(i).copied().unwrap_or(false) { radius_scale } else { 1.0 }).collect();
         let mut x = self.x0.clone();
         let mut r = self.residuals(&x);
         let mut cost = sum_sq(&r);
         let mut mu = 1e-9;
-        let mut work = 0usize;
         let mut rows: Option<Vec<Row>> = None;
         let mut iterations = 0;
         // Met on the coordinates as they are (an angle's error at the lines' lengths now).
         let met = |x: &[f64], r: &[f64]| self.eqs.iter().zip(r).all(|(e, v)| e.error(*v, x) <= tol);
-        while !met(&x, &r) && iterations < MAX_ITERATIONS && work < WORK && cost.is_finite() {
+        while !met(&x, &r) && iterations < max_iterations && *work < WORK && cost.is_finite() {
             iterations += 1;
             let jac = rows.get_or_insert_with(|| self.eqs.iter().map(|e| e.row(&x)).collect());
-            let scale = column_scale(jac, n);
+            let scaled: Vec<Row> =
+                jac.iter().map(|row| Row { grad: row.grad.iter().map(|&(i, g)| (i, g * d.get(i).copied().unwrap_or(1.0))).collect() }).collect();
+            let scale = column_scale(&scaled, n);
             let rhs: Vec<f64> = r.iter().map(|v| -v).collect();
-            let mut dx = direct(jac, &rhs, n, mu * scale, &mut work).unwrap_or_else(|| cgls(jac, &rhs, n, mu * scale, &mut work));
+            let dy = direct(&scaled, &rhs, n, mu * scale, work).unwrap_or_else(|| cgls(&scaled, &rhs, n, mu * scale, work));
+            let mut dx: Vec<f64> = dy.iter().zip(&d).map(|(a, b)| a * b).collect();
             self.limit_turn(jac, &mut dx);
             let trial: Vec<f64> = x.iter().zip(&dx).map(|(a, d)| (a + d).clamp(-MAX_COORD, MAX_COORD)).collect();
             let tr = self.residuals(&trial);
