@@ -79,7 +79,13 @@ fn values_are_converted_within_their_quantity() {
     assert_eq!(convert_value("4,5", "m", "cm").as_deref(), Some("450"));
     assert_eq!(convert_value("1500", "mm", "m").as_deref(), Some("1.5"));
     assert_eq!(convert_value("20", "°C", "K").as_deref(), Some("293.15"));
-    assert_eq!(convert_value("2", "1/m³", "1/cm³").as_deref(), Some("0.000002"));
+    // Below 0.001 the calculations write the value in powers of ten, which they read back.
+    assert_eq!(convert_value("2", "1/m³", "1/cm³").as_deref(), Some("2·10^-6"));
+    assert_eq!(convert_value("2·10^-6", "1/cm³", "1/m³").as_deref(), Some("2"));
+    // Every digit the value carries is kept (15 significant digits, an f64's precision).
+    assert_eq!(convert_value("1234567890123", "mm", "m").as_deref(), Some("1.234567890123·10^9"));
+    assert_eq!(convert_value("1.234567890123·10^9", "m", "mm").as_deref(), Some("1.234567890123·10^12"));
+    assert_eq!(convert_value("123456.789012345", "m", "mm").as_deref(), Some("1.23456789012345·10^8"));
     assert_eq!(convert_value("2*a", "m", "cm"), None);
     assert_eq!(convert_value("1", "m", "kg"), None);
 }
