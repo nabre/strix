@@ -869,10 +869,6 @@ impl Builder<'_> {
         (x.v, y.v)
     }
 
-    fn q_at(&self, q: Q) -> f64 {
-        Ctx { x: &self.x0, vars: &[] }.q(q).v
-    }
-
     /// A line's length now, else 1 (so an angle's error stays in drawing units).
     fn length(&self, a: Pt, b: Pt) -> f64 {
         let ((ax, ay), (bx, by)) = (self.at(a), self.at(b));
