@@ -187,9 +187,12 @@ or dimension's ends, or an arc's start and end points; `"e2.c"` the centre of a 
 angle; `"e3.p"` a point's, text's or level mark's point; `"e4.0"` a polyline's vertex 0 and
 `"e4.s0"` its segment from vertex 0 to vertex 1 (the last segment of a closed polyline goes back
 to vertex 0; a bulged segment counts as its chord); an angle dimension's `.a`/`.b`. A reference is
-read by its form alone, never by which entities exist: with a dot it is a part (`id.part`, split at
-the last dot), without one a whole entity — so an entity whose id has a dot can't be named whole,
-and removing an entity never turns a reference into one on another entity.
+read as: `=id`, the entity `id` whole (whatever `id` holds); else an entity's id, that entity
+whole (dot or not, as before); else `id.part` (split at the last dot). Made safe, a whole entity
+whose id has a dot or starts with `=` is written `=id` (`"on": ["=e1.a"]`), so once read it can
+only mean that entity: removing it drops the constraint, never turning it into another entity's
+part. (A reference written by hand as `=x` meaning an entity whose id is `=x` now means entity
+`x`: write `==x`.)
 
 **JSON.** `"constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2",
 "type": "distance", "on": ["e1.a", "e1.b"], "value": "L"}]`, keys in that order, `value` only on
@@ -214,8 +217,11 @@ keeps the geometry it had before resolving — the coordinates the parameters dr
 errors then say, apart, which constraints can't be met with the new values (message «… can't be
 met with the new values …», or «… value didn't evaluate …») and which aren't met in the geometry
 kept («… not met in the geometry kept»). `Drawing::check_constraints(&self) -> SolveReport` checks
-the geometry as it is, moving and dropping nothing.
-`SolveReport { converged, unsatisfied, redundant, iterations }`:
+the geometry as it is, moving and dropping nothing; a constraint it can't check (naming geometry
+the drawing doesn't have, in a combination its kind doesn't take, or past `MAX_CONSTRAINTS` or 64
+references) is listed in `unchecked`, never taken as met.
+`SolveReport { converged, unsatisfied, redundant, iterations, unchecked }` (`unchecked` only from
+`check_constraints`: solving drops such constraints first):
 
 - Unknowns: every literal coordinate, radius or arc angle a constraint reaches. A coordinate
   that is an **expression** is driven by the calculations and never moves; neither does what a
@@ -231,7 +237,11 @@ the geometry as it is, moving and dropping nothing.
 - Levenberg-Marquardt whose steps are the **least-norm** ones (`Jᵀ(JJᵀ + λI)⁻¹r`, always in the
   Jacobian's row space): an under-constrained drawing moves as little as it can — a nearly level
   line made level turns about its middle and keeps its length. A step turns no direction more
-  than 10° (a straight step lengthens what it turns), so a large turn takes several. Exact derivatives (forward-mode
+  than 10° (a straight step lengthens what it turns), so a large turn takes several. When the
+  least movement meets the equations only degenerately (a free circle on a fixed one made tangent
+  by shrinking its radius to nothing), the solver tries again from the start with radii a hundred
+  times dearer than positions in the step's norm, so the centre moves instead; both tries share the
+  limits. Exact derivatives (forward-mode
   dual numbers). The linear step is a sparse Cholesky factorization of `JJᵀ + λI` in reverse
   Cuthill-McKee order within its envelope (a chain of constraints factors in linear time), or
   conjugate gradients (CGLS) when that would cost too much.
@@ -771,6 +781,7 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
 
 ## Revision history
 
+- 2026-11-30: constraints after the third review: an entity's id names it whole again (compatible reading), pinned as `=id` when it has a dot; `SolveReport::unchecked` from `check_constraints` (missing geometry, past the limits); a degenerate tangency retried with radii dearer than positions.
 - 2026-11-30: constraints after the second review: references read by their form, orphan constraints dropped before resolving, `check_constraints` and a failed resolve's two error lists, angles met on the final coordinates, no tangency by a radius of nothing, inner or outer tangency decided with the tolerance.
 - 2026-11-30: constraints after review: directions by a folded angle (no collapse to a point, a turn from 90°), steps of at most 10° of turn, no degenerate direction or tangency, `|r|` everywhere, a whole entity fixed by id (an arc's angles too), the report on the geometry kept, `resolve` all or nothing (unevaluated values block, the parameters' coordinates rolled back), constraints of a removed entity gone before its id is given again.
 - 2026-11-30: geometric constraints and driving dimensions in the model (`Drawing::constraints`, canonical JSON read leniently, dropped with the entities they name) and their solver (`Drawing::solve_constraints`: Levenberg-Marquardt with least-norm steps, exact derivatives, sparse Cholesky or CGLS, work and iteration limits, the drawing left as it was when they can't all be met), run by `Drawing::resolve`.
