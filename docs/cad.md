@@ -186,16 +186,25 @@ arc a circle, a point entity a point, anything else only for `fixed`; `"e1.a"`/`
 or dimension's ends, or an arc's start and end points; `"e2.c"` the centre of a circle, arc or
 angle; `"e3.p"` a point's, text's or level mark's point; `"e4.0"` a polyline's vertex 0 and
 `"e4.s0"` its segment from vertex 0 to vertex 1 (the last segment of a closed polyline goes back
-to vertex 0; a bulged segment counts as its chord); an angle dimension's `.a`/`.b`. A reference is
-read as: `=id`, the entity `id` whole (whatever `id` holds); else an entity's id, that entity
-whole (dot or not, as before); else `id.part` (split at the last dot). Made safe, a whole entity
-whose id has a dot or starts with `=` is written `=id` (`"on": ["=e1.a"]`), so once read it can
-only mean that entity: removing it drops the constraint, never turning it into another entity's
-part. (A reference written by hand as `=x` meaning an entity whose id is `=x` now means entity
-`x`: write `==x`.)
+to vertex 0; a bulged segment counts as its chord); an angle dimension's `.a`/`.b`. A reference has
+two forms:
+
+- **Short** (as above; what commands and people write): an entity's id names that entity whole
+  (dot or not), else `id.part` (split at the last dot).
+- **Explicit**, starting with `=`: the id with `\` and `.` escaped by a backslash, then `.part`
+  for a part — `=e1.a` line e1's start, `=e1\.a` the entity `e1.a` whole, `==l.a` the start of a
+  line whose id is `=l`. It names one entity and part whatever other entities exist. A reference
+  starting with `=` is always read this way (the end of `=l` is `==l.a`, not `=l.a`).
+
+Made safe, every reference to a **part**, and to a whole entity the short form could read
+otherwise (an id with a dot, a backslash or a leading `=`), is **written in the explicit form**
+(`"on": ["=e1.a", "=e1.b"]`); a whole entity with a plain id stays as it is (`"e1"`). So what a
+reference names never changes once read: removing its entity drops the constraint, never turning
+it into another entity's part, and an entity added later whose id looks like the short form
+(`e1.a`) takes nothing over.
 
 **JSON.** `"constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}, {"id": "c2",
-"type": "distance", "on": ["e1.a", "e1.b"], "value": "L"}]`, keys in that order, `value` only on
+"type": "distance", "on": ["e1.a", "e1.b"], "value": "L"}]` (saved as `"on": ["=e1.a", "=e1.b"]`), keys in that order, `value` only on
 driving dimensions, left out when there are none (a drawing without constraints saves the same
 bytes as before). Read leniently: what isn't a list is none; an item that isn't a constraint (an
 unknown `type`, a driving dimension without `value`, a non-string id) is left out; at most
@@ -781,6 +790,7 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
 
 ## Revision history
 
+- 2026-11-30: constraints after the fourth review: parts written in the explicit form too (`=id.part`, the id escaped), so no reference changes target once read; a reference starting with `=` is always explicit.
 - 2026-11-30: constraints after the third review: an entity's id names it whole again (compatible reading), pinned as `=id` when it has a dot; `SolveReport::unchecked` from `check_constraints` (missing geometry, past the limits); a degenerate tangency retried with radii dearer than positions.
 - 2026-11-30: constraints after the second review: references read by their form, orphan constraints dropped before resolving, `check_constraints` and a failed resolve's two error lists, angles met on the final coordinates, no tangency by a radius of nothing, inner or outer tangency decided with the tolerance.
 - 2026-11-30: constraints after review: directions by a folded angle (no collapse to a point, a turn from 90°), steps of at most 10° of turn, no degenerate direction or tangency, `|r|` everywhere, a whole entity fixed by id (an arc's angles too), the report on the geometry kept, `resolve` all or nothing (unevaluated values block, the parameters' coordinates rolled back), constraints of a removed entity gone before its id is given again.
