@@ -36,6 +36,12 @@ pub(crate) const MAX_OPENED: usize = 4096;
 /// Deepest nesting of user function calls opened in an equation.
 const MAX_OPEN_DEPTH: usize = 8;
 
+/// Most nodes read while telling whether a system is linear (sums are read term by term).
+const MAX_AFFINE_WORK: usize = 100_000;
+
+/// Most terms of a sum read term by term while telling whether a system is linear.
+const MAX_SUM_TERMS: usize = 1000;
+
 /// Most dimensions tried for the unknowns whose dimension the equations don't settle.
 const MAX_DIM_TRIES: usize = 256;
 
@@ -48,9 +54,11 @@ const SOLVED: f64 = 1e-10;
 /// Relative size under which an eliminated coefficient counts as zero.
 const PIVOT: f64 = 1e-10;
 
-/// Relative size under which a pivot of a Jacobian found by differences counts as zero: the
-/// system is singular there.
-const SINGULAR: f64 = 1e-6;
+/// Relative sensitivity (against a step of 1 % of the unknown) under which an equation counts
+/// as not moving with an unknown at a solution: the system is singular there. Newton steps reach
+/// a double root only to about the square root of the residual's tolerance (10⁻⁵), where the
+/// rows differ by a few 10⁻⁵: well below this.
+const SINGULAR: f64 = 1e-3;
 
 /// An equation of a system: its sides, with the calls of user functions opened, and the values
 /// of the parameters it read where it was written.
@@ -81,8 +89,30 @@ pub(crate) fn capture(lhs: &Expr, rhs: &Expr, scope: &Scope) -> Result<Equation,
     let mut names = Vec::new();
     free_names(&lhs, &mut names);
     free_names(&rhs, &mut names);
-    let known = names.into_iter().filter_map(|n| scope.get(&n).cloned().map(|v| (n, v))).collect();
+    let mut known: Vec<(String, Value)> = Vec::new();
+    for n in names {
+        for (name, value) in reads_of(&n, scope) {
+            if !known.iter().any(|(k, _)| *k == name) {
+                known.push((name, value));
+            }
+        }
+    }
     Ok(Equation { lhs, rhs, known })
+}
+
+/// The parameters name `n` reads, as the evaluation resolves it: the parameter of that name,
+/// else an element of a vector by its subscript (`r_1` reads `r`; `r_k` reads `r` and `k`).
+fn reads_of(n: &str, scope: &Scope) -> Vec<(String, Value)> {
+    if let Some(v) = scope.get(n) {
+        return vec![(n.to_string(), v.clone())];
+    }
+    let Some((base, index)) = n.split_once('_') else { return Vec::new() };
+    let Some(vector @ Value::Vector(_)) = scope.get(base) else { return Vec::new() };
+    let mut out = vec![(base.to_string(), vector.clone())];
+    if let Some(i) = scope.get(index) {
+        out.push((index.to_string(), i.clone()));
+    }
+    out
 }
 
 /// Takes `n` nodes from `budget`.
@@ -102,8 +132,8 @@ fn open(e: &Expr, scope: &Scope, depth: usize, budget: &mut usize) -> Result<Exp
             let args = args.iter().map(&mut go).collect::<Result<Vec<_>, _>>()?;
             match scope.function(name) {
                 Some(f) if f.params.len() == args.len() && depth < MAX_OPEN_DEPTH => {
-                    let params: Vec<&str> = f.params.iter().map(String::as_str).collect();
-                    let body = substitute(&f.body, &params, &args, budget)?;
+                    let pairs: Vec<(&str, &Expr)> = f.params.iter().map(String::as_str).zip(args.iter()).collect();
+                    let body = substitute(&f.body, &pairs, budget)?;
                     open(&body, scope, depth + 1, budget)?
                 }
                 _ => Expr::Apply(name.clone(), args),
@@ -149,17 +179,18 @@ fn size(e: &Expr) -> usize {
     n
 }
 
-/// `body` with each name in `params` replaced by its argument (a sum's own variable shadows);
-/// every node built is taken from `budget` first.
-fn substitute(body: &Expr, params: &[&str], args: &[Expr], budget: &mut usize) -> Result<Expr, CalcError> {
+/// `body` with each parameter of `pairs` replaced by its argument. A sum's own variable shadows
+/// a parameter of its name, and is renamed first when an argument reads a name it would capture
+/// (`f(t) = ∑_(j=1)^2▒t` called as `f(j)`). Every node built is taken from `budget` first.
+fn substitute(body: &Expr, pairs: &[(&str, &Expr)], budget: &mut usize) -> Result<Expr, CalcError> {
     if let Expr::Name(n) = body
-        && let Some(arg) = params.iter().position(|p| p == n).and_then(|k| args.get(k))
+        && let Some((_, arg)) = pairs.iter().find(|(p, _)| p == n)
     {
         charge(budget, size(arg))?;
-        return Ok(arg.clone());
+        return Ok((*arg).clone());
     }
     charge(budget, 1)?;
-    let mut go = |a: &Expr| substitute(a, params, args, budget);
+    let mut go = |a: &Expr| substitute(a, pairs, budget);
     Ok(match body {
         Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
         Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
@@ -171,11 +202,65 @@ fn substitute(body: &Expr, params: &[&str], args: &[Expr], budget: &mut usize) -
         Expr::Nary(n) => {
             let from = n.from.as_deref().map(&mut go).transpose()?.map(Box::new);
             let to = n.to.as_deref().map(&mut go).transpose()?.map(Box::new);
-            let inner: Vec<&str> = params.iter().copied().filter(|p| n.var.as_deref() != Some(*p)).collect();
-            let body = substitute(&n.body, &inner, args, budget)?;
-            Expr::Nary(Nary { op: n.op, var: n.var.clone(), from, to, body: Box::new(body) })
+            let inner: Vec<(&str, &Expr)> = pairs.iter().copied().filter(|(p, _)| n.var.as_deref() != Some(*p)).collect();
+            let (var, operand) = match &n.var {
+                Some(v) if inner.iter().any(|(_, a)| reads_name(a, v)) => {
+                    let fresh = fresh_name(v, &inner);
+                    (Some(fresh.clone()), rename_bound(&n.body, v, &fresh, budget)?)
+                }
+                _ => (n.var.clone(), (*n.body).clone()),
+            };
+            let operand = substitute(&operand, &inner, budget)?;
+            Expr::Nary(Nary { op: n.op, var, from, to, body: Box::new(operand) })
         }
         Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => body.clone(),
+    })
+}
+
+/// True when `e` reads name `v`, alone or as the subscript of an element (`x_v`).
+fn reads_name(e: &Expr, v: &str) -> bool {
+    let mut names = Vec::new();
+    free_names(e, &mut names);
+    names.iter().any(|n| n == v || n.split_once('_').is_some_and(|(_, i)| i == v))
+}
+
+/// A name for a sum's variable `v` that no argument of `pairs` reads: `v` with primes.
+fn fresh_name(v: &str, pairs: &[(&str, &Expr)]) -> String {
+    let mut name = format!("{v}′");
+    for _ in 0..MAX_OPEN_DEPTH {
+        if !pairs.iter().any(|(_, a)| reads_name(a, &name)) {
+            break;
+        }
+        name.push('′');
+    }
+    name
+}
+
+/// `e` with the variable `old` of the sum it belongs to called `new` (its elements `x_old` too),
+/// up to a sum that binds `old` again. Every node built is taken from `budget` first.
+fn rename_bound(e: &Expr, old: &str, new: &str, budget: &mut usize) -> Result<Expr, CalcError> {
+    charge(budget, 1)?;
+    let mut go = |a: &Expr| rename_bound(a, old, new, budget);
+    Ok(match e {
+        Expr::Name(n) if n == old => Expr::Name(new.to_string()),
+        Expr::Name(n) => match n.split_once('_') {
+            Some((base, i)) if i == old => Expr::Name(format!("{base}_{new}")),
+            _ => e.clone(),
+        },
+        Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
+        Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
+        Expr::Call(f, items) => Expr::Call(*f, items.iter().map(&mut go).collect::<Result<_, _>>()?),
+        Expr::Apply(name, items) => Expr::Apply(name.clone(), items.iter().map(&mut go).collect::<Result<_, _>>()?),
+        Expr::Vector(items) => Expr::Vector(items.iter().map(&mut go).collect::<Result<_, _>>()?),
+        Expr::Index(a, b) => Expr::Index(Box::new(go(a)?), Box::new(go(b)?)),
+        Expr::Range(a, b) => Expr::Range(Box::new(go(a)?), Box::new(go(b)?)),
+        Expr::Nary(n) => {
+            let from = n.from.as_deref().map(&mut go).transpose()?.map(Box::new);
+            let to = n.to.as_deref().map(&mut go).transpose()?.map(Box::new);
+            let body = if n.var.as_deref() == Some(old) { (*n.body).clone() } else { go(&n.body)? };
+            Expr::Nary(Nary { op: n.op, var: n.var.clone(), from, to, body: Box::new(body) })
+        }
+        Expr::Num(_) | Expr::Unit(_) => e.clone(),
     })
 }
 
@@ -192,6 +277,9 @@ pub(crate) struct Pending {
     pub unknowns: Vec<String>,
     /// Its text when a stale result after `⇒` was cleared from it.
     pub display: Option<String>,
+    /// It holds a datum (a number, a unit, a parameter): a system of relations of names alone
+    /// (`x = y`) is never solved.
+    pub data: bool,
 }
 
 /// What to do with a new equation of a system ([`plan`]).
@@ -436,11 +524,11 @@ impl<'a> System<'a> {
         System { equations, unknowns, scope, overrides, dims: vec![Dim::NONE; unknowns.len()], spent: Cell::new(0) }
     }
 
-    /// `e`, of equation `k`, evaluated with the unknowns given `locals`.
+    /// `e`, of equation `k`, evaluated with the unknowns given `locals`; the values the equation
+    /// captured win (the evaluation reads the last local of a name: a name the equation read is
+    /// never one of its unknowns).
     fn eval(&self, k: usize, e: &Expr, mut locals: Vec<(String, Value)>) -> Result<Value, CalcError> {
-        if let Some(o) = self.overrides.get(k)
-            && !o.is_empty()
-        {
+        if let Some(o) = self.overrides.get(k) {
             locals.extend(o.iter().cloned());
         }
         let mut ctx = Ctx::new(self.scope, Names::Worksheet, locals).with_steps(self.spent.get());
@@ -475,15 +563,29 @@ impl<'a> System<'a> {
             .collect()
     }
 
-    /// True when `e` reads one of the unknowns marked in `open` (all of them with `None`).
-    fn reads(&self, e: &Expr, open: Option<&[Option<Dim>]>) -> bool {
-        self.unknowns.iter().enumerate().any(|(j, n)| open.is_none_or(|o| o.get(j).is_some_and(Option::is_none)) && count(e, n) > 0)
+    /// True when `e`, of equation `k`, reads one of the unknowns marked in `open` (all of them
+    /// with `None`); a name the equation captured is not one of its unknowns.
+    fn reads(&self, k: usize, e: &Expr, open: Option<&[Option<Dim>]>) -> bool {
+        self.unknowns
+            .iter()
+            .enumerate()
+            .any(|(j, n)| open.is_none_or(|o| o.get(j).is_some_and(Option::is_none)) && !self.captured(k, n) && count(e, n) > 0)
+    }
+
+    /// True when equation `k` captured the value of `name`.
+    fn captured(&self, k: usize, name: &str) -> bool {
+        self.equations.get(k).is_some_and(|eq| eq.knows(name))
+    }
+
+    /// The index of `name` when it is an unknown of equation `k`.
+    fn unknown(&self, k: usize, name: &str) -> Option<usize> {
+        self.index(name).filter(|_| !self.captured(k, name))
     }
 
     /// The value of `e` (of equation `k`) when it reads no unknown without a dimension in
     /// `dims` (those with one are given a sample value of it); `None` otherwise or when it fails.
     fn closed(&self, k: usize, e: &Expr, dims: &[Option<Dim>]) -> Option<Value> {
-        if self.reads(e, Some(dims)) {
+        if self.reads(k, e, Some(dims)) {
             return None;
         }
         [1.37, 0.73].into_iter().find_map(|sample| {
@@ -512,8 +614,11 @@ impl<'a> System<'a> {
     /// read from the expressions (exact: a large constant term does not swallow them).
     fn affine(&self) -> Result<Option<(Vec<Vec<f64>>, Vec<f64>)>, CalcError> {
         let (mut a, mut b) = (Vec::new(), Vec::new());
+        let work = Cell::new(0usize);
         for (k, eq) in self.equations.iter().enumerate() {
-            let (Some(l), Some(r)) = (self.affine_of(k, &eq.lhs, 0)?, self.affine_of(k, &eq.rhs, 0)?) else { return Ok(None) };
+            let (Some(l), Some(r)) = (self.affine_of(k, &eq.lhs, &[], &work, 0)?, self.affine_of(k, &eq.rhs, &[], &work, 0)?) else {
+                return Ok(None);
+            };
             let row = l.combine(r, -1.0);
             if !row.constant.is_finite() || row.coeffs.iter().any(|c| !c.is_finite()) {
                 return Ok(None);
@@ -524,48 +629,86 @@ impl<'a> System<'a> {
         Ok(Some((a, b)))
     }
 
-    /// `e` (of equation `k`) as an affine expression of the unknowns, or `None` when it is not.
-    fn affine_of(&self, k: usize, e: &Expr, depth: usize) -> Result<Option<Affine>, CalcError> {
+    /// `e` (of equation `k`, with the variables of the sums around it `bound`) as an affine
+    /// expression of the unknowns, or `None` when it is not or when reading it takes more than
+    /// [`MAX_AFFINE_WORK`] nodes. A sum with constant whole limits (`∑_(i=1)^2▒x`) is the sum of
+    /// its terms.
+    fn affine_of(&self, k: usize, e: &Expr, bound: &[(String, Value)], work: &Cell<usize>, depth: usize) -> Result<Option<Affine>, CalcError> {
         let n = self.unknowns.len();
-        if depth > crate::MAX_DEPTH {
+        work.set(work.get().saturating_add(1));
+        if depth > crate::MAX_DEPTH || work.get() > MAX_AFFINE_WORK {
             return Ok(None);
         }
-        if !self.reads(e, None) {
-            return match self.eval(k, e, Vec::new()).and_then(|v| v.expect_scalar()) {
+        if !self.reads(k, e, None) {
+            return match self.eval(k, e, bound.to_vec()).and_then(|v| v.expect_scalar()) {
                 Ok(q) => Ok(Some(Affine::constant(n, q.value))),
                 Err(err) if fatal(&err) => Err(err),
                 Err(_) => Ok(None),
             };
         }
         let next = depth + 1;
+        let go = |a: &Expr| self.affine_of(k, a, bound, work, next);
         Ok(match e {
-            Expr::Name(name) => self.index(name).map(|j| {
+            Expr::Name(name) if !bound.iter().any(|(b, _)| b == name) => self.unknown(k, name).map(|j| {
                 let mut a = Affine::constant(n, 0.0);
                 if let Some(c) = a.coeffs.get_mut(j) {
                     *c = 1.0;
                 }
                 a
             }),
-            Expr::Neg(a) => self.affine_of(k, a, next)?.map(|a| a.scaled(-1.0)),
+            Expr::Neg(a) => go(a)?.map(|a| a.scaled(-1.0)),
             Expr::Bin(op @ (BinOp::Add | BinOp::Sub), a, b) => {
                 let sign = if *op == BinOp::Add { 1.0 } else { -1.0 };
-                match (self.affine_of(k, a, next)?, self.affine_of(k, b, next)?) {
+                match (go(a)?, go(b)?) {
                     (Some(a), Some(b)) => Some(a.combine(b, sign)),
                     _ => None,
                 }
             }
-            Expr::Bin(BinOp::Mul, a, b) => match (self.affine_of(k, a, next)?, self.affine_of(k, b, next)?) {
+            Expr::Bin(BinOp::Mul, a, b) => match (go(a)?, go(b)?) {
                 (Some(a), Some(b)) if a.is_constant() => Some(b.scaled(a.constant)),
                 (Some(a), Some(b)) if b.is_constant() => Some(a.scaled(b.constant)),
                 _ => None,
             },
-            Expr::Bin(BinOp::Div, a, b) => match (self.affine_of(k, a, next)?, self.affine_of(k, b, next)?) {
+            Expr::Bin(BinOp::Div, a, b) => match (go(a)?, go(b)?) {
                 (Some(a), Some(b)) if b.is_constant() && b.constant != 0.0 => Some(a.scaled(1.0 / b.constant)),
                 _ => None,
             },
-            Expr::Bin(BinOp::Pow, a, p) if !self.reads(p, None) && self.plain(k, p, &[]) == Some(1.0) => self.affine_of(k, a, next)?,
+            Expr::Bin(BinOp::Pow, a, p) if !self.reads(k, p, None) && self.plain(k, p, &[]) == Some(1.0) => go(a)?,
+            Expr::Nary(sum) if sum.op == '∑' => self.affine_sum(k, sum, bound, work, next)?,
             _ => None,
         })
+    }
+
+    /// A sum `∑_(i=a)^b▒…` with constant whole limits and an affine operand as the sum of its
+    /// terms (at most [`MAX_SUM_TERMS`]); `None` otherwise.
+    fn affine_sum(&self, k: usize, sum: &Nary, bound: &[(String, Value)], work: &Cell<usize>, depth: usize) -> Result<Option<Affine>, CalcError> {
+        let (Some(var), Some(from), Some(to)) = (&sum.var, &sum.from, &sum.to) else { return Ok(None) };
+        if self.unknown(k, var).is_some() || self.reads(k, from, None) || self.reads(k, to, None) {
+            return Ok(None);
+        }
+        let limit = |e: &Expr| {
+            self.eval(k, e, bound.to_vec())
+                .ok()
+                .and_then(|v| v.scalar())
+                .filter(|q| q.dim.is_dimensionless() && q.value.fract() == 0.0)
+                .map(|q| q.value)
+        };
+        let (Some(lo), Some(hi)) = (limit(from), limit(to)) else { return Ok(None) };
+        if hi - lo >= MAX_SUM_TERMS as f64 {
+            return Ok(None);
+        }
+        let mut total = Affine::constant(self.unknowns.len(), 0.0);
+        let mut i = lo;
+        while i <= hi {
+            let mut inner = bound.to_vec();
+            inner.push((var.clone(), Value::Scalar(Quantity::number(i))));
+            match self.affine_of(k, &sum.body, &inner, work, depth)? {
+                Some(term) => total = total.combine(term, 1.0),
+                None => return Ok(None),
+            }
+            i += 1.0;
+        }
+        Ok(Some(total))
     }
 
     /// The dimension of each unknown, deduced from the equations: the exponents of the base
@@ -603,7 +746,7 @@ impl<'a> System<'a> {
         if depth > crate::MAX_DEPTH {
             return None;
         }
-        if !self.reads(e, None) {
+        if !self.reads(k, e, None) {
             return self.known(k, e, &[]).map(|d| DimTerm::of(n, d));
         }
         let next = depth + 1;
@@ -618,7 +761,7 @@ impl<'a> System<'a> {
             present.first().map(|t| (*t).clone())
         };
         match e {
-            Expr::Name(name) => self.index(name).map(|j| DimTerm::unknown(n, j)),
+            Expr::Name(name) => self.unknown(k, name).map(|j| DimTerm::unknown(n, j)),
             Expr::Neg(a) => self.dim_term(k, a, rows, next),
             Expr::Bin(BinOp::Add | BinOp::Sub, a, b) => same(&[&**a, &**b], rows),
             Expr::Bin(op @ (BinOp::Mul | BinOp::Div), a, b) => {
@@ -626,7 +769,7 @@ impl<'a> System<'a> {
                 Some(a?.combine(&b?, if *op == BinOp::Mul { 1.0 } else { -1.0 }))
             }
             Expr::Bin(BinOp::Pow, base, p) => {
-                if self.reads(p, None) {
+                if self.reads(k, p, None) {
                     if let Some(t) = self.dim_term(k, p, rows, next) {
                         rows.push(t);
                     }
@@ -791,24 +934,24 @@ impl<'a> System<'a> {
     }
 
     /// A nonlinear system solved by damped Newton steps (Levenberg–Marquardt) from each starting
-    /// point in turn: the first solution that meets the conditions. A solution where the
-    /// equations, undamped, don't pin the unknowns down (a singular Jacobian: two equations
-    /// saying the same) is [`CalcError::Dependent`]: there are infinitely many.
+    /// point in turn: the first solution that meets the conditions and where the equations pin
+    /// the unknowns down. A solution where they don't (two equations saying the same, a double
+    /// root) is passed over for the other starts; when it is the only kind found, the system is
+    /// [`CalcError::Dependent`].
     fn newton(&self, scales: &[f64], constraints: &[DomainConstraint]) -> Result<Vec<f64>, CalcError> {
         let mut first_error = None;
         let mut evaluated = false;
+        let mut singular = false;
         for start in self.starts(scales, constraints) {
             match self.descend(start) {
                 Ok(found) => {
                     evaluated = true;
-                    if let Some(u) = found {
-                        if self.singular(&u)? {
-                            return Err(CalcError::Dependent(self.unknowns.to_vec()));
-                        }
-                        if self.accepts(&u, constraints) {
-                            return Ok(u);
-                        }
+                    let Some(u) = found.filter(|u| self.accepts(u, constraints)) else { continue };
+                    if self.singular(&u, scales)? {
+                        singular = true;
+                        continue;
                     }
+                    return Ok(u);
                 }
                 Err(e) if fatal(&e) => return Err(e),
                 Err(e) => {
@@ -817,22 +960,55 @@ impl<'a> System<'a> {
             }
         }
         match first_error {
+            _ if singular => Err(CalcError::Dependent(self.unknowns.to_vec())),
             Some(e) if !evaluated => Err(e),
             _ => Err(CalcError::NoSystemSolution(self.unknowns.to_vec())),
         }
     }
 
-    /// True when the Jacobian at `u`, rows scaled to their equations' size, has a rank below the
-    /// number of unknowns.
-    fn singular(&self, u: &[f64]) -> Result<bool, CalcError> {
-        let r = self.residuals(u)?;
-        let jacobian = match self.jacobian(u, &r) {
-            Ok(j) => j,
-            Err(e) if fatal(&e) => return Err(e),
-            Err(_) => return Ok(true),
+    /// True when the equations do not pin the unknowns down at the solution `u`: the rank of
+    /// their relative sensitivities is below the number of unknowns. Each derivative, by central
+    /// differences on a small step (no first-order error), is weighed against how much the
+    /// equation moves for a step of 1 % of the unknown: an equation flat at `u`
+    /// (`(x + y − 2.1)² = 0`) then has a row of zeros instead of rounding blown up.
+    fn singular(&self, u: &[f64], scales: &[f64]) -> Result<bool, CalcError> {
+        let eval = |at: &[f64]| match self.residuals(at) {
+            Ok(r) => Ok(Some(r)),
+            Err(e) if fatal(&e) => Err(e),
+            Err(_) => Ok(None),
         };
-        let rows: Vec<Vec<f64>> = jacobian.iter().zip(&r).map(|(row, (_, size))| row.iter().map(|c| c / row_size(row, u, *size)).collect()).collect();
-        Ok(rank(rows, u.len(), SINGULAR) < u.len())
+        let Some(r0) = eval(u)? else { return Ok(false) };
+        let moved = |j: usize, h: f64| {
+            let mut p = u.to_vec();
+            if let Some(x) = p.get_mut(j) {
+                *x += h;
+            }
+            p
+        };
+        let mut rows = vec![vec![0.0; u.len()]; r0.len()];
+        let mut change = vec![0.0f64; r0.len()];
+        for (j, (v, s)) in u.iter().zip(scales).enumerate() {
+            let size = v.abs().max(*s);
+            let (small, big) = (1e-5 * size, 1e-2 * size);
+            let (Some(plus), Some(minus)) = (eval(&moved(j, small))?, eval(&moved(j, -small))?) else { return Ok(false) };
+            for (i, row) in rows.iter_mut().enumerate() {
+                let (Some(p), Some(m)) = (plus.get(i), minus.get(i)) else { continue };
+                if let Some(c) = row.get_mut(j) {
+                    *c = (p.0 - m.0) / (2.0 * small) * big;
+                }
+            }
+            for far in [eval(&moved(j, big))?, eval(&moved(j, -big))?].into_iter().flatten() {
+                for ((c, f), r) in change.iter_mut().zip(&far).zip(&r0) {
+                    *c = c.max((f.0 - r.0).abs());
+                }
+            }
+        }
+        let rows: Vec<Vec<f64>> = rows
+            .into_iter()
+            .zip(&change)
+            .map(|(row, c)| if c.is_normal() { row.iter().map(|d| d / c).collect() } else { vec![0.0; u.len()] })
+            .collect();
+        Ok(rank_plain(rows, u.len(), SINGULAR) < u.len())
     }
 
     /// The starting points: each unknown at its typical size times 1, 10, 0.1… with signs in
@@ -1044,6 +1220,30 @@ fn rank(a: Vec<Vec<f64>>, n: usize, tol: f64) -> usize {
     reduce(a, b, n, tol).map_or(0, |r| r.pivots.len())
 }
 
+/// The rank of the rows `a` (`n` columns) as they are, without scaling them: entries below
+/// `tol` count as zero (rows already weighed against their own size).
+fn rank_plain(mut a: Vec<Vec<f64>>, n: usize, tol: f64) -> usize {
+    let mut rank = 0;
+    for col in 0..n {
+        let best = (rank..a.len())
+            .filter_map(|i| a.get(i).and_then(|row| row.get(col)).map(|c| (i, c.abs())))
+            .fold(None, |best: Option<(usize, f64)>, (i, c)| if best.is_none_or(|(_, m)| c > m) { Some((i, c)) } else { best });
+        let Some((p, magnitude)) = best else { break };
+        if magnitude.is_nan() || magnitude <= tol {
+            continue;
+        }
+        a.swap(rank, p);
+        let Some(pivot_row) = a.get(rank).cloned() else { break };
+        let pivot = pivot_row.get(col).copied().unwrap_or(1.0);
+        for row in a.iter_mut().skip(rank + 1) {
+            let f = row.get(col).copied().unwrap_or(0.0) / pivot;
+            row.iter_mut().zip(&pivot_row).for_each(|(c, p)| *c -= f * p);
+        }
+        rank += 1;
+    }
+    rank
+}
+
 /// Solves `a·x = b` (any number of rows) by [`reduce`]: one solution, infinitely many, or none.
 fn eliminate(a: Vec<Vec<f64>>, b: Vec<f64>, n: usize) -> Elimination {
     let Some(Reduced { a, b, size, pivots, scale }) = reduce(a, b, n, PIVOT) else { return Elimination::Inconsistent };
@@ -1201,7 +1401,7 @@ impl DimSearch<'_, '_> {
         let s = self.system;
         let next = depth + 1;
         match e {
-            Expr::Name(n) => match (target, s.index(n)) {
+            Expr::Name(n) => match (target, s.unknown(k, n)) {
                 (Some(t), Some(j)) => match dims.get_mut(j) {
                     Some(d @ None) => {
                         *d = Some(t);

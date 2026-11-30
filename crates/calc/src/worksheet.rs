@@ -1776,9 +1776,10 @@ impl Worksheet {
     /// (`x + y = 10 m`) it waits until the equations that follow make as many as its system's
     /// unknowns, then they are solved together and every unknown is defined, shown after the
     /// equation that completes it (`x − y = 2 m ⇒ x = 6 m; y = 4 m`). One with no datum (`x = y`)
-    /// joins only equations already waiting; else it is left as written. `single`: an equation
-    /// of one unknown, which joins only to complete a system (`None` otherwise: it is solved
-    /// alone). `shown`: the statement as written and the stale result after its `⇒`.
+    /// is left as written unless its system has an equation with one, but it waits all the same
+    /// for one to join. `single`: an equation of one unknown, which joins only a system it
+    /// completes or overdetermines (`None` otherwise: it is solved alone). `shown`: the statement
+    /// as written and the stale result after its `⇒`.
     fn system(
         &mut self,
         lhs: &Expr,
@@ -1797,25 +1798,32 @@ impl Worksheet {
             .map(|p| self.unknowns(&p.equation.lhs, &p.equation.rhs).into_iter().filter(|n| !p.equation.knows(n)).collect())
             .collect();
         let planned = plan(&waiting, &unknowns);
-        let joins = match &planned {
-            Plan::Wait { members, .. } | Plan::Solve { members, .. } | Plan::TooLarge { members } => !members.is_empty(),
+        let members = match &planned {
+            Plan::Wait { members, .. } | Plan::Solve { members, .. } | Plan::TooLarge { members } => members.clone(),
         };
-        if single && !matches!(&planned, Plan::Solve { members, unknowns } if !members.is_empty() && members.len() + 1 == unknowns.len()) {
+        if single && (members.is_empty() || !matches!(planned, Plan::Solve { .. })) {
             return None;
         }
         let defined = |n: &str| self.scope.get(n).is_some();
-        if !joins && !has_data(lhs, &defined) && !has_data(rhs, &defined) {
-            return Some(RegionResult { error: Some(CalcError::Underdetermined(unknowns)), ..RegionResult::not_calc() });
-        }
+        let data = has_data(lhs, &defined) || has_data(rhs, &defined);
         // While it waits or fails, a stale result after `⇒` is cleared.
         let cleared = tail.map(|_| prefix.to_string());
         let failed = |err: CalcError| Some(RegionResult { error: Some(err), display: cleared.clone(), ..RegionResult::not_calc() });
         let equation = match capture(lhs, rhs, &self.scope) {
             Ok(equation) => equation,
-            Err(_) if single => return None,
             Err(err) => return failed(err),
         };
-        let entry = Pending { index: self.statements.saturating_sub(1), equation, constraints: extra.to_vec(), unknowns, display: cleared.clone() };
+        let entry =
+            Pending { index: self.statements.saturating_sub(1), equation, constraints: extra.to_vec(), unknowns, display: cleared.clone(), data };
+        // Relations of names alone, with no equation holding a datum: left as written, but kept
+        // for an equation with one to join later (`x = y`, then `x + y = 10`).
+        if !data && !members.iter().any(|&i| self.pending.get(i).is_some_and(|p| p.data)) {
+            let result = RegionResult { error: Some(CalcError::Underdetermined(entry.unknowns.clone())), ..RegionResult::not_calc() };
+            if !matches!(planned, Plan::TooLarge { .. }) && self.pending.len() < MAX_PENDING {
+                self.pending.push(entry);
+            }
+            return Some(result);
+        }
         match planned {
             Plan::TooLarge { members } => {
                 let err = CalcError::SystemTooLarge { limit: MAX_SYSTEM };
@@ -1835,21 +1843,19 @@ impl Worksheet {
                 self.pending.push(entry);
                 failed(CalcError::Pending { unknowns, equations: members.len() + 1 })
             }
-            Plan::Solve { members, unknowns } => self.solve_system(entry, &members, &unknowns, shown, single),
+            Plan::Solve { members, unknowns } => self.solve_system(entry, &members, &unknowns, shown),
         }
     }
 
     /// Solves the system of the waiting equations `members` and `entry` for `unknowns`; on
     /// success every unknown is defined and shown after the statement (`shown`: as written, and
-    /// the stale result after its `⇒`). `single`: `None` on failure (the equation is solved
-    /// alone).
+    /// the stale result after its `⇒`). A failure is reported on every equation of the system.
     fn solve_system(
         &mut self,
         entry: crate::system::Pending,
         members: &[usize],
         unknowns: &[String],
         shown: (&str, Option<&str>),
-        single: bool,
     ) -> Option<RegionResult> {
         let (prefix, tail) = shown;
         let system: Vec<&crate::system::Pending> = members.iter().filter_map(|&i| self.pending.get(i)).chain([&entry]).collect();
@@ -1860,9 +1866,11 @@ impl Worksheet {
         let failed = |err: CalcError, display: Option<String>| Some(RegionResult { error: Some(err), display, ..RegionResult::not_calc() });
         let solved = match outcome {
             Ok(solved) => solved,
-            Err(_) if single => return None,
             Err(err @ CalcError::Dependent(_)) => {
-                // One more equation may complete it: all of them keep waiting.
+                // One more equation may complete it: all of them keep waiting, if there is room.
+                if self.pending.len() >= crate::system::MAX_PENDING {
+                    return failed(CalcError::Underdetermined(entry.unknowns), entry.display);
+                }
                 let display = entry.display.clone();
                 self.pending.push(entry);
                 return failed(err, display);
