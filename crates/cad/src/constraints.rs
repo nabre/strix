@@ -403,19 +403,6 @@ fn fits(kind: &ConstraintKind, shapes: &[Shape]) -> bool {
     }
 }
 
-/// How many numbers [`num`] reaches in an entity.
-fn num_count(kind: &Kind) -> usize {
-    match kind {
-        Kind::Line { .. } | Kind::Dim { .. } => 4,
-        Kind::Circle { .. } | Kind::Level { .. } => 3,
-        Kind::Arc { .. } => 5,
-        Kind::Angle { .. } => 6,
-        Kind::Polyline { pts, .. } => 2 * pts.len(),
-        Kind::Point { .. } | Kind::Text { .. } => 2,
-        Kind::Strip { .. } | Kind::Hatch { .. } => 0,
-    }
-}
-
 fn coord(p: &P, j: usize) -> &Num {
     if j == 0 { &p.0 } else { &p.1 }
 }
@@ -525,7 +512,7 @@ impl D {
     /// `atan2(y, x)`; at the origin, zero with no slope.
     fn atan2(y: D, x: D) -> D {
         let r2 = x.v * x.v + y.v * y.v;
-        if !(r2 > 0.0 && r2.is_finite()) {
+        if r2 <= 0.0 || !r2.is_finite() {
             return D::c(0.0);
         }
         let mut g = [0.0; N];
@@ -727,7 +714,8 @@ impl Eq {
         let ctx = Ctx { x, vars: &[] };
         let short = |a: Pt, b: Pt| {
             let (dx, dy) = ctx.vec(a, b);
-            !(dx.v.hypot(dy.v) > tol)
+            let l = dx.v.hypot(dy.v);
+            l.is_nan() || l <= tol
         };
         match self.f {
             F::Dir { a, b, .. } => short(a, b),
@@ -936,7 +924,7 @@ impl Builder<'_> {
         let ((px, py), (qx, qy)) = (self.at(p), self.at(q));
         let (d, a, b) = ((qx - px).hypot(qy - py), self.q_at(r1), self.q_at(r2));
         // Circles on each other (one centre) can only touch outside.
-        let concentric = !(d > 1e-9 * (1.0 + a.abs() + b.abs()));
+        let concentric = d.is_nan() || d <= 1e-9 * (1.0 + a.abs() + b.abs());
         if concentric || (d - (a + b)).abs() <= (d - (a - b).abs()).abs() {
             F::Dist { p, q, k1: 1.0, r1, k2: 1.0, r2 }
         } else {
@@ -953,11 +941,11 @@ impl Builder<'_> {
         let first = |k: usize| s.get(k).copied().unwrap_or(Shape::Whole(usize::MAX));
         let (s0, s1) = (first(0), first(1));
         match (kind, classes.as_slice()) {
-            (ConstraintKind::Horizontal, [L] | [P, P]) => vec![self.dir(&s, 0.0)],
-            (ConstraintKind::Vertical, [L] | [P, P]) => vec![self.dir(&s, 90.0)],
+            (ConstraintKind::Horizontal, [L] | [P, P]) => vec![self.dir(s, 0.0)],
+            (ConstraintKind::Vertical, [L] | [P, P]) => vec![self.dir(s, 90.0)],
             (ConstraintKind::Parallel, [L, L]) => vec![self.turn(&s0, &s1, 0.0)],
             (ConstraintKind::Perpendicular, [L, L]) => vec![self.turn(&s0, &s1, 90.0)],
-            (ConstraintKind::Angle { .. }, [L]) => vec![self.dir(&s, value)],
+            (ConstraintKind::Angle { .. }, [L]) => vec![self.dir(s, value)],
             (ConstraintKind::Angle { .. }, [L, L]) => vec![self.turn(&s0, &s1, value)],
             (ConstraintKind::Coincident, [P, P]) => {
                 let (p, q) = (self.point(&s0), self.point(&s1));
