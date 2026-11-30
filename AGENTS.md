@@ -92,3 +92,13 @@ Progress docs: `ROADMAP.md` is Strix's own (what Strix adds, next steps, progres
   GitHub profiles). Never hand-edit `contributors.json`.
 - Maintainers refresh the stats with `python3 ../../craftrules/scripts/contributors.py .` (it also
   re-verifies who wrote each `people.toml` entry; `--check` only verifies).
+
+## Working in rooms (stanze)
+
+Parallel work may run in **rooms** managed by `stanza` (progetto-dev): each room is a git worktree on its own branch `feat/<name>` plus its own dev container (`.devcontainer/`), with one agent (Claude, Codex or Gemini) working in it. `STANZA_NOME` tells you which room you are in. The rules above still apply in full; in addition:
+
+- **Scope:** your task file lists the files you may change. Touch nothing else; if the task needs more, stop and say so in the PR under "Out of scope". Other rooms are working on other files at the same time.
+- **Gate:** `scripts/verifica.sh` runs `cargo xtask ci`, the same gate as CI. Claude cannot finish while it is red; Codex and Gemini run it themselves before declaring the work done.
+- **Target dirs:** each room has its own worktree and `target/`, so the "separate `CARGO_TARGET_DIR` per agent" rule is already satisfied; never point a room at another room's target dir.
+- **Git:** never work on `main`, never force-push, never merge a PR, never manage worktrees, branches of other rooms or containers (`stanza` does that from outside). Commit messages keep this repo's convention (task id + summary).
+- **Finish:** push `feat/<name>` and open a PR against `main` describing what changed, how each acceptance criterion is tested, and anything out of scope. A person merges.

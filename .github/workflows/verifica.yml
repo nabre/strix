@@ -1,0 +1,54 @@
+# La CI esegue scripts/verifica.sh dentro lo STESSO devcontainer delle stanze:
+# se è verde in una stanza, è verde qui, e viceversa.
+#
+# Velocità: l'immagine del devcontainer si costruisce una volta sul ramo
+# principale e si pubblica su GHCR (ghcr.io/<proprietario>/<repo>/devcontainer);
+# le PR la riusano come cache e ricostruiscono solo ciò che è cambiato.
+#
+# Il nome del job («verifica») è il controllo che `stanza github` rende
+# obbligatorio sul ramo principale: se lo rinomini, rilancia `stanza github`.
+name: verifica
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: verifica-${{ github.event.pull_request.number || github.ref }}
+  # Sulle PR conta solo l'ultimo push; sul ramo principale ogni commit va verificato.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verifica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # solo per pubblicare la cache dell'immagine dal ramo principale
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Nome dell'immagine (minuscolo, come vuole GHCR)
+        run: echo "IMMAGINE=ghcr.io/${GITHUB_REPOSITORY,,}/devcontainer" >> "$GITHUB_ENV"
+
+      - name: Accesso a GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
+        with:
+          imageName: ${{ env.IMMAGINE }}
+          cacheFrom: ${{ env.IMMAGINE }}
+          push: filter
+          refFilterForPush: refs/heads/${{ github.event.repository.default_branch }}
+          eventFilterForPush: push
+          runCmd: bash scripts/verifica.sh   # prepara.sh lo esegue già postCreateCommand
