@@ -1,7 +1,8 @@
 //! Data as equations (docs/exercise.md, Data and variants): a datum is written whole, `L = 4.5 m`,
 //! in the Data panel and in the exercise's data part on the page, never as separate symbol,
 //! value and unit. The text is split here into the datum's symbol, its value in the active
-//! variant and its unit (shared by the variants and kept apart for the variant generator).
+//! variant and its unit (shared by the variants, or one per variant while they give the datum in
+//! different units of the same quantity; kept apart for the variant generator).
 //!
 //! The data part on the page is editable: a line typed there (`luce: L = 6 m`, a new line, a line
 //! deleted) goes into the exercise's data once the caret leaves the part, and the part is then
@@ -52,10 +53,11 @@ pub fn parse_datum(text: &str, with_description: bool) -> Option<Datum> {
 /// datum.
 pub fn equation(item: &DataItem, active: usize) -> String {
     let value = item.values.get(active).map(String::as_str).unwrap_or_default();
-    if item.symbol.is_empty() && value.is_empty() && item.unit.is_empty() {
+    let unit = item.unit_in(active);
+    if item.symbol.is_empty() && value.is_empty() && unit.is_empty() {
         return String::new();
     }
-    format!("{} = {value} {}", item.symbol, item.unit).split_whitespace().collect::<Vec<_>>().join(" ")
+    format!("{} = {value} {unit}", item.symbol).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A character that may continue a number: digits, separators, signs, exponents, operators.
@@ -88,11 +90,23 @@ pub fn split_value_unit(rhs: &str) -> (String, String) {
     }
     let head = rhs.get(..cut).unwrap_or(rhs);
     // Trailing operators and spaces belong to the unit (`50 /s`), never to the number.
-    let value = head.trim_end_matches([' ', '\u{a0}', '\u{2009}', '\u{202f}', '*', '·', '×', '/', '^', '(']);
+    let mut value = head.trim_end_matches([' ', '\u{a0}', '\u{2009}', '\u{202f}', '*', '·', '×', '/', '^', '(']);
+    // A reciprocal unit starts with its own 1 (`2 1/cm³`): the 1 after a space before the `/`
+    // is the unit's, never the number's last digit.
+    if rhs.get(value.len()..).is_some_and(|u| u.starts_with('/'))
+        && let Some(number) = value.strip_suffix('1')
+        && number.ends_with(char::is_whitespace)
+        && !number.trim().is_empty()
+    {
+        value = number.trim_end();
+    }
     let unit = rhs.get(value.len()..).unwrap_or_default().trim();
     let balanced = value.matches('(').count() == value.matches(')').count();
-    // A unit starts with a letter (`m`, `µm`, `Ω`) or a sign of its own (`°C`, `%`, `/s`).
-    let unit_ok = unit.is_empty() || unit.chars().next().is_some_and(|c| c.is_alphabetic() || matches!(c, '°' | '%' | '‰' | '/' | '\''));
+    // A unit starts with a letter (`m`, `µm`, `Ω`), a sign of its own (`°C`, `%`, `/s`) or is a
+    // reciprocal (`1/s`).
+    let unit_ok = unit.is_empty()
+        || unit.starts_with("1/")
+        || unit.chars().next().is_some_and(|c| c.is_alphabetic() || matches!(c, '°' | '%' | '‰' | '/' | '\''));
     if value.is_empty() || !balanced || !unit_ok {
         return whole();
     }
@@ -224,13 +238,9 @@ fn merge(data: &mut ExerciseData, shown_items: &[usize], lines: &[Datum]) {
     let apply = |item: &mut DataItem, d: &Datum| {
         item.symbol = d.symbol.clone();
         item.description = d.description.clone();
-        item.unit = d.unit.clone();
-        if item.values.len() < n {
-            item.values.resize(n, String::new());
-        }
-        if let Some(v) = item.values.get_mut(active) {
-            *v = d.value.clone();
-        }
+        // The active variant's value and unit: only the unit changed, within its quantity, the
+        // value is converted (`100 m` → `10000 cm`); the other variants keep theirs.
+        item.set_datum(active, n, &d.value, &d.unit);
     };
     let mut fresh: Vec<&Datum> = Vec::new();
     let mut gone: Vec<usize> = Vec::new();
@@ -273,7 +283,7 @@ fn merge(data: &mut ExerciseData, shown_items: &[usize], lines: &[Datum]) {
             description: d.description.clone(),
             unit: d.unit.clone(),
             values: vec![d.value.clone(); n],
-            equation: None,
+            ..DataItem::default()
         });
     }
     if data.variants.is_empty() && !data.items.is_empty() {
@@ -354,6 +364,13 @@ mod tests {
         assert_eq!(split_value_unit("2*a"), ("2*a".into(), String::new()));
         assert_eq!(split_value_unit("π"), ("π".into(), String::new()));
         assert_eq!(split_value_unit("(1 + 2"), ("(1 + 2".into(), String::new()));
+        // A reciprocal unit starts with its 1, never the number's last digit.
+        assert_eq!(split_value_unit("2 1/cm³"), ("2".into(), "1/cm³".into()));
+        assert_eq!(split_value_unit("2·10^3 1/s"), ("2·10^3".into(), "1/s".into()));
+        assert_eq!(split_value_unit("1,5\u{a0}1/m"), ("1,5".into(), "1/m".into()));
+        assert_eq!(split_value_unit("50 /s"), ("50".into(), "/s".into()));
+        assert_eq!(split_value_unit("21/s"), ("21".into(), "/s".into()));
+        assert_eq!(d("n = 2 1/m³").unit, "1/m³");
         assert_eq!(d("h"), Datum { symbol: "h".into(), ..Datum::default() });
         // The panel's equation has no description: a colon stays in the symbol.
         assert_eq!(parse_datum("a:b = 1", false).unwrap().symbol, "a:b");
