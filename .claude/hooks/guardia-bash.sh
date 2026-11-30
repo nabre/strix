@@ -8,7 +8,7 @@ cmd="$(jq -r '.tool_input.command // ""')"
 
 blocca() {
   echo "Bloccato dalla guardia della stanza: $1" >&2
-  echo "Se è davvero necessario, scrivilo nella PR alla voce 'Fuori ambito'." >&2
+  echo "Se è davvero necessario, scrivilo nella consegna (PR o nota) alla voce 'Fuori ambito'." >&2
   exit 2
 }
 
@@ -34,6 +34,8 @@ SCRIVE='(-X|--method)[[:space:]=]*(POST|PUT|PATCH|DELETE)|[[:space:]](-f|-F|--fi
 [[ $cmd =~ STANZA_PUSH_PRINCIPALE ]]                         && blocca "il push diretto sul ramo principale lo fa una persona"
 [[ $cmd =~ git[[:space:]].*worktree ]]                        && blocca "le stanze si gestiscono con il comando 'stanza' dall'esterno"
 [[ $cmd =~ git[[:space:]]+(checkout|switch)[[:space:]]+(main|master)([[:space:]]|$) ]] && blocca "resta sul ramo della tua stanza"
+# Repository solo git: il revisore scrive le note di revisione, lo sviluppatore no.
+[[ "${STANZA_RUOLO:-}" != revisore && $cmd =~ git${S}notes${S}stanze-revisioni ]] && blocca "le note di revisione le scrive il revisore"
 # rm ricorsivo su /, /*, ~ o la home, anche con le opzioni separate (rm -r -f /) o tra virgolette.
 [[ $cmd =~ (^|[;&|[:space:]])rm[[:space:]]+((-[a-z-]+|--)[[:space:]]+)*[\"\']?(/|/\*|~|~/|~/\*|\$HOME|\$\{HOME\}|\$HOME/\*)[\"\']?([[:space:]]|$) ]] \
   && [[ $cmd =~ rm[[:space:]]+${S}(-[a-z]*r|--recursive) ]] && blocca "cancellazione di / o della home"
