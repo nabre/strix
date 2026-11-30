@@ -1519,7 +1519,10 @@ impl Drawing {
         // The document's step budget covers the drawing too; once it is spent, nothing more is
         // evaluated (the remaining expressions keep their last values and are reported).
         let mut spent_out = false;
-        // With constraints, the geometry is kept to be put back if they can't be met.
+        // Only constraints on geometry the drawing has are evaluated (one left naming a removed
+        // entity goes first), and with them the geometry is kept to be put back if they can't
+        // be met.
+        self.sanitize_constraints();
         let kept = (!self.constraints.is_empty()).then(|| (self.entities.clone(), self.constraints.clone()));
         // Whether the number has a value (a literal, or an expression that evaluated).
         let mut eval = |num: &mut Num, kind: NumKind| -> bool {
