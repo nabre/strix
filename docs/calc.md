@@ -123,7 +123,7 @@ the equation that completed it, in the number format and units of a single unkno
 ```
 x + y = 10 m
 x − y = 2 m ⇒ x = 6 m; y = 4 m
-z = x·y =                          → z = 24 m²
+z = x·y = 24 m²
 ```
 
 - With Result Layout on lines each unknown has a line of its own under that equation
