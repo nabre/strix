@@ -203,31 +203,31 @@ impl Drawing {
         }
         let sys = System::build(&self.entities, &self.constraints);
         let out = sys.solve();
-        let rows: Vec<Row> = sys.eqs.iter().map(|e| e.row(&out.x)).collect();
-        let dependent = dependent_rows(&rows, sys.slots.len(), &sys.eqs);
-        let ids = |flags: &[bool]| self.constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
-        let mut bad = vec![false; self.constraints.len()];
-        let mut all_dependent: Vec<Option<bool>> = vec![None; self.constraints.len()];
-        for ((eq, row), dep) in sys.eqs.iter().zip(&rows).zip(&dependent) {
-            if (row.value.abs() > out.tol || !row.value.is_finite() || eq.degenerate(&out.x, out.tol))
-                && let Some(b) = bad.get_mut(eq.con)
-            {
-                *b = true;
+        let n = self.constraints.len();
+        let converged = out.converged && out.x.iter().all(|v| v.is_finite()) && !sys.unmet(&out.x, out.tol, n).contains(&true);
+        if converged {
+            for (slot, v) in sys.slots.iter().zip(&out.x) {
+                if let Some(num) = self.entities.get_mut(slot.0).and_then(|e| num_mut(&mut e.kind, slot.1)) {
+                    num.value = v.clamp(-MAX_COORD, MAX_COORD);
+                }
             }
+        }
+        // The report describes the geometry the drawing has now: the solution, or the drawing
+        // as it was.
+        let at = if converged { &out.x } else { &sys.x0 };
+        let bad = if converged { vec![false; n] } else { sys.unmet(at, out.tol, n) };
+        let rows: Vec<Row> = sys.eqs.iter().map(|e| e.row(at)).collect();
+        let dependent = dependent_rows(&rows, sys.slots.len(), &sys.eqs);
+        let mut all_dependent: Vec<Option<bool>> = vec![None; n];
+        for (eq, dep) in sys.eqs.iter().zip(&dependent) {
             if let Some(a) = all_dependent.get_mut(eq.con) {
                 *a = Some(a.unwrap_or(true) && *dep);
             }
         }
-        let converged = out.converged && !bad.contains(&true) && out.x.iter().all(|v| v.is_finite());
-        if converged {
-            for (slot, v) in sys.slots.iter().zip(&out.x) {
-                if let Some(n) = self.entities.get_mut(slot.0).and_then(|e| num_mut(&mut e.kind, slot.1)) {
-                    n.value = v.clamp(-MAX_COORD, MAX_COORD);
-                }
-            }
-        }
-        let redundant: Vec<bool> = all_dependent.iter().map(|a| a.unwrap_or(false)).collect();
-        SolveReport { converged, unsatisfied: if converged { Vec::new() } else { ids(&bad) }, redundant: ids(&redundant), iterations: out.iterations }
+        // A constraint not met is reported as such, never also as implied by the others.
+        let redundant: Vec<bool> = all_dependent.iter().zip(&bad).map(|(a, b)| a.unwrap_or(false) && !b).collect();
+        let ids = |flags: &[bool]| self.constraints.iter().zip(flags).filter(|(_, f)| **f).map(|(c, _)| c.id.clone()).collect::<Vec<_>>();
+        SolveReport { converged, unsatisfied: ids(&bad), redundant: ids(&redundant), iterations: out.iterations }
     }
 
     /// Constraints made safe: at most [`MAX_CONSTRAINTS`], each naming geometry the drawing has
@@ -642,9 +642,8 @@ struct Eq {
     vars: Vec<usize>,
 }
 
-/// An equation evaluated: its value and its non-zero derivatives by unknown.
+/// An equation's gradient: its non-zero derivatives by unknown.
 struct Row {
-    value: f64,
     grad: Vec<(usize, f64)>,
 }
 
@@ -737,7 +736,7 @@ impl Eq {
 
     fn row(&self, x: &[f64]) -> Row {
         let d = Ctx { x, vars: &self.vars }.eval(&self.f);
-        Row { value: d.v, grad: self.vars.iter().zip(d.g).filter(|(_, g)| *g != 0.0 && g.is_finite()).map(|(&i, g)| (i, g)).collect() }
+        Row { grad: self.vars.iter().zip(d.g).filter(|(_, g)| *g != 0.0 && g.is_finite()).map(|(&i, g)| (i, g)).collect() }
     }
 }
 
@@ -1053,6 +1052,21 @@ impl System {
             }
         }
         System { slots: b.slots, x0: b.x0, eqs, extent: b.extent }
+    }
+
+    /// For each of the `n` constraints, whether some equation of it isn't met at `x` (or is met
+    /// only in a degenerate way).
+    fn unmet(&self, x: &[f64], tol: f64, n: usize) -> Vec<bool> {
+        let mut bad = vec![false; n];
+        for eq in &self.eqs {
+            let v = eq.value(x);
+            if (v.abs() > tol || !v.is_finite() || eq.degenerate(x, tol))
+                && let Some(b) = bad.get_mut(eq.con)
+            {
+                *b = true;
+            }
+        }
+        bad
     }
 
     fn tolerance(&self) -> f64 {
