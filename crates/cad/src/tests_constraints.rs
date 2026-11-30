@@ -957,3 +957,24 @@ fn a_line_of_no_length_carries_no_point() {
     assert!(!report.converged && report.unsatisfied == ["c2"], "{report:?}");
     assert_eq!(dr, before, "rolled back");
 }
+
+/// Review 20 (criterion 3): level and plumb on the same line are in conflict whichever of them
+/// the line meets now: both are reported, from a level, a plumb and a sloping line alike, and
+/// the drawing stays as it was.
+#[test]
+fn a_conflict_reports_both_constraints() {
+    for b in ["[10, 0]", "[0, 10]", "[10, 4]"] {
+        let mut dr = d(&format!(
+            r#"{{"entities": [{{"id": "e1", "type": "line", "a": [0, 0], "b": {b}}}],
+            "constraints": [{{"id": "c1", "type": "horizontal", "on": ["e1"]}}, {{"id": "c2", "type": "vertical", "on": ["e1"]}}]}}"#
+        ));
+        let before = dr.clone();
+        let report = dr.solve_constraints();
+        assert!(!report.converged && report.unsatisfied == ["c1", "c2"], "{b}: {report:?}");
+        assert!(report.redundant.is_empty(), "{b}: {report:?}");
+        assert_eq!(dr, before, "{b}");
+        let errors = dr.resolve(&sheet(&[]));
+        assert_eq!(with_new(&errors), ["c1", "c2"], "{b}: {errors:?}");
+        assert_eq!(dr, before, "{b}");
+    }
+}

@@ -180,7 +180,10 @@ pub(crate) fn read_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Constrain
 pub struct SolveReport {
     /// Every constraint is met (the geometry moved to meet them); `false`: nothing moved.
     pub converged: bool,
-    /// The constraints not met where the solver stopped (empty when it converged), in order.
+    /// The constraints not met (empty when it converged), in order: when the solve failed,
+    /// those not met in the geometry kept and those in conflict with them, which the solver
+    /// couldn't meet where it stopped (so both of a level and a plumb on one line, whichever
+    /// the line is now).
     pub unsatisfied: Vec<String>,
     /// The constraints the ones before them already imply (at the solution, or where the solver
     /// stopped): removing them changes nothing. In order.
@@ -218,9 +221,15 @@ impl Drawing {
             }
         }
         // The report describes the geometry the drawing has now: the solution, or the drawing
-        // as it was.
-        let at = if converged { &out.x } else { &sys.x0 };
-        let mut report = sys.report(&self.constraints, at, out.tol);
+        // as it was. When that failed, the constraints in conflict are those not met in the
+        // geometry kept and those the solver couldn't meet with them where it stopped: a level
+        // line kept level is still in conflict with the plumb it can't also be.
+        let mut report = if converged {
+            sys.report(&self.constraints, &out.x, out.tol, None)
+        } else {
+            let stopped = out.x.iter().all(|v| v.is_finite()).then_some(&out.x[..]);
+            sys.report(&self.constraints, &sys.x0, out.tol, stopped)
+        };
         report.iterations = out.iterations;
         report
     }
@@ -230,7 +239,7 @@ impl Drawing {
     /// when all are met, `iterations` 0.
     pub fn check_constraints(&self) -> SolveReport {
         let sys = System::build(&self.entities, &self.constraints);
-        sys.report(&self.constraints, &sys.x0, sys.tolerance())
+        sys.report(&self.constraints, &sys.x0, sys.tolerance(), None)
     }
 
     /// Constraints made safe: at most [`MAX_CONSTRAINTS`], each naming geometry the drawing has
@@ -1180,10 +1189,14 @@ impl System {
         sys
     }
 
-    /// The report on the geometry `x` (iterations left at 0).
-    fn report(&self, constraints: &[Constraint], x: &[f64], tol: f64) -> SolveReport {
+    /// The report on the geometry `x` (iterations left at 0); with `stopped`, where a failed
+    /// solve stopped, the constraints not met there are unsatisfied too.
+    fn report(&self, constraints: &[Constraint], x: &[f64], tol: f64, stopped: Option<&[f64]>) -> SolveReport {
         let n = constraints.len();
-        let bad = self.unmet(x, tol, n);
+        let mut bad = self.unmet(x, tol, n);
+        if let Some(at) = stopped {
+            bad.iter_mut().zip(self.unmet(at, tol, n)).for_each(|(b, s)| *b |= s);
+        }
         let rows: Vec<Row> = self.eqs.iter().map(|e| e.row(x)).collect();
         let dependent = dependent_rows(&rows, self.slots.len(), &self.eqs);
         let mut all_dependent: Vec<Option<bool>> = vec![None; n];
