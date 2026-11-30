@@ -1425,6 +1425,8 @@ impl Drawing {
     /// safe once: each one's id, `None` for those past the limit (left out). Ids are looked up
     /// in a set, so adding many is linear, not quadratic.
     pub(crate) fn add_all(&mut self, es: Vec<Entity>) -> Vec<Option<String>> {
+        // Constraints left naming a removed entity go before its id can be given again.
+        self.sanitize_constraints();
         let mut taken: std::collections::HashSet<String> = self.entities.iter().map(|e| e.id.clone()).collect();
         let mut out = Vec::with_capacity(es.len());
         for mut e in es {
