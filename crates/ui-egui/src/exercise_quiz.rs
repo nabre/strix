@@ -156,7 +156,7 @@ fn form_widths(avail: f32) -> (f32, f32) {
 
 /// Where the current form's box width is kept while its rows are added.
 fn field_w_id() -> egui::Id {
-    egui::Id::new("exercise_quiz_field_w")
+    egui::Id::unique("exercise_quiz_field_w")
 }
 
 /// The width of a box in the form being added.
@@ -414,7 +414,7 @@ fn sub(ui: &mut Ui, text: &str) -> egui::Id {
 
 /// The settings of a section in two columns — the labels, then the boxes — of the same widths in
 /// every section, so the boxes line up down the pane; narrower in a narrow pane ([`form_widths`]).
-fn form(ui: &mut Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut Ui)) {
+fn form(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) {
     let (label, field) = form_widths(ui.available_width());
     ui.data_mut(|d| d.insert_temp(field_w_id(), field));
     ui.data_mut(|d| d.insert_temp(label_w_id(), label));
@@ -423,7 +423,7 @@ fn form(ui: &mut Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut Ui)) {
 
 /// Where the current form's label width is kept while its rows are added.
 fn label_w_id() -> egui::Id {
-    egui::Id::new("exercise_quiz_label_w")
+    egui::Id::unique("exercise_quiz_label_w")
 }
 
 /// A label in a [`form`]'s first column, cut to the column's width (whole in its tooltip); its id
