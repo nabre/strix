@@ -602,6 +602,8 @@ fn len(x: D, y: D) -> D {
 #[derive(Clone, Copy)]
 enum Q {
     V(usize),
+    /// `|unknown i|`: a radius, as the drawing draws it (a negative radius is the same circle).
+    A(usize),
     C(f64),
 }
 
@@ -658,6 +660,10 @@ impl Ctx<'_> {
             Q::V(i) => {
                 let v = self.x.get(i).copied().unwrap_or(0.0);
                 self.vars.iter().position(|&j| j == i).map_or(D::c(v), |k| D::var(v, k))
+            }
+            Q::A(i) => {
+                let d = self.q(Q::V(i));
+                if d.v < 0.0 { -d } else { d }
             }
         }
     }
@@ -736,7 +742,7 @@ impl Eq {
 }
 
 fn q_vars(q: Q, out: &mut Vec<usize>) {
-    if let Q::V(i) = q
+    if let Q::V(i) | Q::A(i) = q
         && !out.contains(&i)
     {
         out.push(i);
@@ -816,10 +822,19 @@ impl Builder<'_> {
         Q::V(self.slots.len() - 1)
     }
 
+    /// A radius as drawn: its magnitude (an expression's too).
+    fn radius(&mut self, s: Slot) -> Q {
+        match self.q(s) {
+            Q::V(i) => Q::A(i),
+            Q::C(v) => Q::C(v.abs()),
+            other => other,
+        }
+    }
+
     fn pt(&mut self, p: PtS) -> Pt {
         match p {
             PtS::Plain(x, y) => Pt::P(self.q(x), self.q(y)),
-            PtS::ArcEnd { cx, cy, r, ang } => Pt::Arc { cx: self.q(cx), cy: self.q(cy), r: self.q(r), ang: self.q(ang) },
+            PtS::ArcEnd { cx, cy, r, ang } => Pt::Arc { cx: self.q(cx), cy: self.q(cy), r: self.radius(r), ang: self.q(ang) },
         }
     }
 
@@ -885,7 +900,7 @@ impl Builder<'_> {
 
     fn circle(&mut self, s: &Shape) -> (Pt, Q) {
         match *s {
-            Shape::Circle(c, r) => (self.pt(c), self.q(r)),
+            Shape::Circle(c, r) => (self.pt(c), self.radius(r)),
             _ => (Pt::P(Q::C(0.0), Q::C(0.0)), Q::C(0.0)),
         }
     }
