@@ -2,9 +2,9 @@
 
 - **Ondata:** 1
 - **Ramo base:** main
-- **Motore:** claude <!-- claude | codex | gemini -->
+- **Motore:** claude <!-- claude | codex | gemini: preferenza, il kit sceglie tra i motori utilizzabili -->
 - **Dipende da:** nessuno <!-- oppure i nomi dei compiti che devono essere già uniti -->
-- **Issue:** nessuna <!-- oppure #12: la PR la chiuderà con «Closes #12» -->
+- **Issue:** nessuna <!-- oppure #12: la PR la chiuderà con «Closes #12» (solo GitHub) -->
 
 ## Obiettivo
 
