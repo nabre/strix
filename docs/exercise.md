@@ -1,6 +1,6 @@
 # Exercises
 
-> **Status:** done: three kinds (problem, open answer, multiple choice) and question modes ([question-modes.md](question-modes.md)), structure, sandbox, repeated questions, result marks, one results summary, page breaks, parts shown, graph paper per exercise, frontispiece, the series rules every exercise; the contextual Exercise and Series tabs with the Question Settings and Exercise Data panes beside the document; data as equations, variants, inline values, the variant generator; scores table, total score, grading scale, pre-flight check and assessment pack · **Last updated:** 2026-11-27 · **Change:** a datum's unit per variant, within its physical quantity (`d = 100 m` in A, `d = 10000 cm` in B); the history of earlier changes is under [Revision history](#revision-history)
+> **Status:** done: three kinds (problem, open answer, multiple choice) and question modes ([question-modes.md](question-modes.md)), structure, sandbox, repeated questions, result marks, one results summary, page breaks, parts shown, graph paper per exercise, frontispiece, the series rules every exercise; the contextual Exercise and Series tabs with the Question Settings and Exercise Data panes beside the document; data as equations, variants, inline values, the variant generator; scores table, total score, grading scale, pre-flight check and assessment pack · **Last updated:** 2026-11-30 · **Change:** a datum's unit per variant, within its physical quantity (`d = 100 m` in A, `d = 10000 cm` in B); the history of earlier changes is under [Revision history](#revision-history)
 
 An **exercise** (Teaching › Exercise › New Exercise, `exercise.insert`) is a worked problem with a
 rigid structure, the core of Strix as a tool for solving problems. (Working name in the brief:
@@ -442,15 +442,21 @@ its button again or Esc closes it.
   the datum (in the Exercise Data pane or on the page) changes the active variant only (and the
   variants with no value yet). Changing **only the unit** keeps the quantity: `d = 100 m`
   rewritten `d = 100 cm` becomes `d = 10000 cm`, and every result stays the same; a new value
-  typed with the unit is taken as written (`d = 30000 cm`). The sandbox reads each variant in
-  its own unit. A unit of another quantity (`kg` for `m`) or one the calculations don't know
+  typed with the unit is taken as written (`d = 30000 cm`). The converted value keeps every
+  digit (15 significant) and is written as the calculations write it, in powers of ten below
+  0.001 and above a million (`n = 2 1/m³` rewritten in `1/cm³` is `2·10^-6 1/cm³`). A
+  reciprocal unit is written whole after the value (`2 1/cm³`: the `1` is the unit's). A
+  variant may give the datum with **no unit**: `p = 50 %` rewritten `p = 50` becomes
+  `p = 0.5`, and its empty unit stays its own. The sandbox reads each variant in its own
+  unit. A unit of another quantity (`kg` for `m`) or one the calculations don't know
   (a typo) changes the active variant only, never the others: the datum is reported (its error
   in the pane, ⚠ on the variants, `data_units_conflict` in Check Assessment) until the variants
   agree. Back to one unit in every variant, the datum has one unit again. A new variant copies
   the active one's unit with its value; the variant generator draws a datum given in several
   units with each value's own unit. `exercise.data` gives the units per variant in `"units"`
-  (absent while they are all `"unit"`, which is then variant A's); `exercise.setData` takes
-  them, and units of different quantities given there are reported the same way.
+  (absent while they are all `"unit"`, which is then variant A's; `""` is a variant with no
+  unit); `exercise.setData` takes them (a variant missing one takes `"unit"`), and units of
+  different quantities given there are reported the same way.
 
 Data and variants are kept on the exercise control, in a `strix:exerciseData` element of its
 properties (JSON) that Word ignores; `exercise.data`, `exercise.setData` and `exercise.variant`
@@ -612,6 +618,7 @@ same commands the ribbon runs (`crates/engine/src/sample_calc.rs`), as the sampl
 
 ## Revision history
 
+- 2026-11-30: units per variant, review: an empty unit is the variant's own (`50 %` rewritten without the `%` was `0.5 %`); a reciprocal unit written whole (`n = 2 1/cm³`) is read as the unit, not as `2 1` per `/cm³`; converted values keep 15 significant digits (12 lost digits) and read back as written (`2·10^-6`); adding or removing a variant no longer gives a datum `units: null`, which `exercise.setData` refused.
 - 2026-11-27: units per variant: a variant may give a datum in another unit of the same physical quantity (`DataItem::units`, `set_datum`, `same_quantity`, `convert_value`); changing only the unit converts the value so the quantity stays; the data part, the sandbox, the checks, the variant generator (value and unit kept together by index) and the Exercise Data pane (add/remove variant, values on hover) follow each variant's unit; a unit of another quantity or a typo changes only the active variant and is reported (`unit_conflict`, `data_units_conflict`).
 - 2026-11-25: `exercise.goWorking {question}` puts the caret in a question's working space (scripts couldn't find it: the repeated question is read-only and its text appears twice). Inline values read their names where they stand (they read the end of the document, so a name redefined later showed its later value), a name defined only further on still read there; the caret no longer lands inside a value when `{{…}}` is turned into one or a value is rewritten. `exercise.insertExpr` replaces the selection, puts the caret after the value (the next one went into it, changing its formula: "no inline value" after), reads math-italic names and returns `shown`/`error`; a datum given in °C is recalled in °C, units like `1/K` and `1/m³` work in the data.
 
