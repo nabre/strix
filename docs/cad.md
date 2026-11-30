@@ -164,12 +164,12 @@ id (`c1`, `c2`…) and `kind: ConstraintKind`:
 
 | `type` | `on` | Holds |
 |---|---|---|
-| `horizontal`, `vertical` | a line, or two points | the line (the segment between the points) level / plumb |
+| `horizontal`, `vertical` | a line, or two points | the line (the segment between the points) level / plumb; never met by a segment of no length |
 | `parallel`, `perpendicular` | two lines | |
 | `coincident` | two points; a point and a line; a point and a circle | the points together; the point on the (infinite) line; the point on the circle |
-| `tangent` | a line and a circle; two circles | touching (two circles: outside or inside, whichever they are nearer now) |
+| `tangent` | a line and a circle; two circles | touching (two circles: outside or inside, whichever they are nearer now; circles with one centre outside; two circles on each other never count as touching) |
 | `equal` | two lines; two circles | same length; same radius |
-| `fixed` | any geometry (up to 64 references) | it never moves |
+| `fixed` | any geometry (up to 64 references) | it never moves: an entity named whole keeps every number (an arc its angles too) |
 | `distance` + `value` | two points; a point and a line; a line | the distance; the point's distance from the line (on the side it is now); the line's length |
 | `radius` + `value` | a circle or arc | the radius |
 | `angle` + `value` | a line; two lines | the angle from the x axis; from the first line to the second (degrees, counter-clockwise, lines undirected: `30` ≡ `210`) |
@@ -177,7 +177,8 @@ id (`c1`, `c2`…) and `kind: ConstraintKind`:
 `value` is a `Num`, the number-or-expression coordinates use (`12.5`, `"L"`, `"b/2"`):
 `Drawing::resolve` evaluates it with the coordinates' rules (a length parameter in the drawing's
 unit, `L = 4.5 m` is 4500 in a mm drawing; an angle in degrees). Distances and radii are taken as
-positive. Changing the drawing's unit with conversion (`set_unit`, `to_mm`) converts literal
+positive. A radius counts as the circle the drawing draws, `|r|` (a negative radius, literal or
+from an expression, is the same circle) in every constraint. Changing the drawing's unit with conversion (`set_unit`, `to_mm`) converts literal
 distances and radii with the geometry.
 
 **References** are an entity id and a part: `"e1"` a whole entity — a line is a line, a circle or
@@ -196,33 +197,45 @@ unknown `type`, a driving dimension without `value`, a non-string id) is left ou
 `MAX_CONSTRAINTS` (2000) kept. Made safe on every read, save and solve
 (`sanitize_constraints`): a constraint whose references name geometry the drawing doesn't have,
 or that its kind doesn't take, is dropped — so **removing an entity drops the constraints that
-name it**; values finite; ids unique and non-empty (good ones kept, the others given fresh `cN`).
+name it**, at the latest before its id can be given to a new entity (`add`); values finite; ids
+unique and non-empty (good ones kept, the others given fresh `cN`).
 
 **Solving.** `Drawing::solve_constraints(&mut self) -> SolveReport` moves the coordinates the
 constraints reach, with the driving values as they are; `Drawing::resolve` evaluates the
 expressions, then solves, and returns each constraint not met as an error `(id, message)` with
-the expressions' errors. `SolveReport { converged, unsatisfied, redundant, iterations }`:
+the expressions' errors. In `resolve` a drawing with constraints is all or nothing too: if a
+driving value doesn't evaluate (it is never applied, nothing is solved) or the constraints can't
+be met with the new values, the drawing keeps the geometry it had before resolving — the
+coordinates the parameters drive included — and those constraints are returned by id.
+`SolveReport { converged, unsatisfied, redundant, iterations }`:
 
 - Unknowns: every literal coordinate, radius or arc angle a constraint reaches. A coordinate
   that is an **expression** is driven by the calculations and never moves; neither does what a
   `fixed` holds (a fixed arc end point is pinned where it is).
 - Residuals in drawing units (an angle's error times the lines' length as they were, so it reads
   as the distance the ends move); met when each is at most `TOLERANCE` (10⁻⁶ units; drawings
-  larger than 10⁶ units allow proportionally more).
+  larger than 10⁶ units allow proportionally more). A direction (level, plumb, parallel,
+  perpendicular, angle) is the angle folded into (−90°, 90°], whose slope is the same everywhere
+  (a plumb line made level still turns); a direction of a segment no longer than the tolerance,
+  or an inner tangency of two circles on each other, is never met.
 - Levenberg-Marquardt whose steps are the **least-norm** ones (`Jᵀ(JJᵀ + λI)⁻¹r`, always in the
   Jacobian's row space): an under-constrained drawing moves as little as it can — a nearly level
-  line made level turns about its middle and keeps its length. Exact derivatives (forward-mode
+  line made level turns about its middle and keeps its length. A step turns no direction more
+  than 10° (a straight step lengthens what it turns), so a large turn takes several. Exact derivatives (forward-mode
   dual numbers). The linear step is a sparse Cholesky factorization of `JJᵀ + λI` in reverse
   Cuthill-McKee order within its envelope (a chain of constraints factors in linear time), or
   conjugate gradients (CGLS) when that would cost too much.
 - Limits: `MAX_ITERATIONS` (100) trial steps, a work budget for the linear algebra, so a hostile
   drawing ends in time; deterministic, and idempotent (a solved drawing takes 0 iterations and
   saves the same bytes).
-- **All or nothing**: if any constraint can't be met, `converged` is false, nothing moves, and
-  `unsatisfied` lists those not met where the solver stopped (in order). `redundant` lists the
-  constraints the ones before them already imply (their gradients in the span of the earlier
-  ones' among the constraints sharing unknowns, at the solution or where the solver stopped; one
-  that reads no unknown, e.g. a level line between two expressions, counts as implied).
+- **All or nothing**: if any constraint can't be met, `converged` is false and nothing moves.
+  The report describes the geometry the drawing keeps (the solution, else the drawing as it
+  was): `unsatisfied` lists the constraints not met there (in order); `redundant` the ones the
+  constraints before them already imply there (their gradients in the span of the earlier ones'
+  among the constraints sharing unknowns; one that reads no unknown, e.g. a level line between
+  two expressions, counts as implied), never one that is unsatisfied.
+- Setting up is bounded too: an entity a `fixed` names whole is held by its id, once, however
+  many times it is named.
 
 ## Precision: the geometry kernel (`crates/cad/src/kernel.rs`)
 
@@ -748,6 +761,7 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
 
 ## Revision history
 
+- 2026-11-30: constraints after review: directions by a folded angle (no collapse to a point, a turn from 90°), steps of at most 10° of turn, no degenerate direction or tangency, `|r|` everywhere, a whole entity fixed by id (an arc's angles too), the report on the geometry kept, `resolve` all or nothing (unevaluated values block, the parameters' coordinates rolled back), constraints of a removed entity gone before its id is given again.
 - 2026-11-30: geometric constraints and driving dimensions in the model (`Drawing::constraints`, canonical JSON read leniently, dropped with the entities they name) and their solver (`Drawing::solve_constraints`: Levenberg-Marquardt with least-norm steps, exact derivatives, sparse Cholesky or CGLS, work and iteration limits, the drawing left as it was when they can't all be met), run by `Drawing::resolve`.
 
 - 2026-11-17: docs brought up to date with the code: status and stages (the editor and its edit commands done, the picture for Word done), the CAD Drawing tab's groups (Block and Underlay), the stage 3 summary no longer lists the first cut's ribbon (Undo, Redo, Select, Precision); Move, Copy, Scale, Rotate and Mirror previews (2026-11-15) described.
