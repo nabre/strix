@@ -733,6 +733,24 @@ impl Eq {
         }
     }
 
+    /// How far from met the equation of value `v` is at `x`, in drawing units: its value, but
+    /// for an angle, the angle at the lines' lengths at `x` (the residual weighs it by their
+    /// lengths as they were, which the solve may have changed: a line stretched a thousand
+    /// times would otherwise pass a thousand times out of level). Not finite: infinite.
+    fn error(&self, v: f64, x: &[f64]) -> f64 {
+        let ctx = Ctx { x, vars: &[] };
+        let length = |a: Pt, b: Pt| {
+            let (dx, dy) = ctx.vec(a, b);
+            dx.v.hypot(dy.v)
+        };
+        let e = match self.f {
+            F::Dir { a, b, scale, .. } => v.abs() / scale * length(a, b),
+            F::Turn { a, b, c, d, scale, .. } => v.abs() / scale * length(a, b).max(length(c, d)),
+            _ => v.abs(),
+        };
+        if e.is_finite() { e } else { f64::INFINITY }
+    }
+
     fn value(&self, x: &[f64]) -> f64 {
         Ctx { x, vars: &[] }.eval(&self.f).v
     }
@@ -1081,7 +1099,7 @@ impl System {
         let mut bad = vec![false; n];
         for eq in &self.eqs {
             let v = eq.value(x);
-            if (v.abs() > tol || !v.is_finite() || eq.degenerate(x, tol))
+            if (eq.error(v, x) > tol || !v.is_finite() || eq.degenerate(x, tol))
                 && let Some(b) = bad.get_mut(eq.con)
             {
                 *b = true;
@@ -1129,8 +1147,9 @@ impl System {
         let mut work = 0usize;
         let mut rows: Option<Vec<Row>> = None;
         let mut iterations = 0;
-        let met = |r: &[f64]| r.iter().all(|v| v.abs() <= tol);
-        while !met(&r) && iterations < MAX_ITERATIONS && work < WORK && cost.is_finite() {
+        // Met on the coordinates as they are (an angle's error at the lines' lengths now).
+        let met = |x: &[f64], r: &[f64]| self.eqs.iter().zip(r).all(|(e, v)| e.error(*v, x) <= tol);
+        while !met(&x, &r) && iterations < MAX_ITERATIONS && work < WORK && cost.is_finite() {
             iterations += 1;
             let jac = rows.get_or_insert_with(|| self.eqs.iter().map(|e| e.row(&x)).collect());
             let scale = column_scale(jac, n);
@@ -1153,7 +1172,7 @@ impl System {
                 }
             }
         }
-        Outcome { converged: met(&r), x, iterations, tol }
+        Outcome { converged: met(&x, &r), x, iterations, tol }
     }
 }
 
