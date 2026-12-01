@@ -2221,7 +2221,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         // passed over like a click that took a grip): the field stores its value as it loses the
         // keyboard, in the pane drawn below, and a click that also changed the selection would
         // have left it nothing to store the value in.
-        let grip_click = grip_click | ed.panel_typing | constraints::click(ed, &resp, hover);
+        let grip_click = grip_click || ed.panel_typing || constraints::click(ed, &resp, hover);
         if selecting && !grip_click && !ed.grip_drag && !mods.alt {
             select_input(ed, &resp, view, (hover, hover_grip), tol, removing);
         } else if resp.clicked_by(egui::PointerButton::Primary)

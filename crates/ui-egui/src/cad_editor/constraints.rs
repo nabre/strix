@@ -1358,6 +1358,29 @@ mod tests {
         assert_eq!(app.session.undo_history().len(), undo + 2, "one undo step for the new value");
     }
 
+    #[test]
+    fn clicking_another_constraint_applies_the_focused_value() {
+        let drawing = json!({"unit": "mm", "scale": 1,
+            "entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [100, 0]}, {"id": "e2", "type": "circle", "c": [45, 50], "r": 20}],
+            "constraints": [{"id": "c1", "type": "distance", "on": ["e1"], "value": 100}, {"id": "c2", "type": "radius", "on": ["e2"], "value": 20}]});
+        let mut h = harness(app_with(drawing, &[]));
+        let badge = |h: &H, id: &str| h.state().cad.as_ref().unwrap().constraint.badges.iter().find(|(_, key)| key == id).unwrap().0.center();
+        let first = badge(&h, "c1");
+        click_at(&mut h, first);
+        let field = h.query_all_by_value("100").map(|n| n.rect().center()).max_by(|a, b| a.x.total_cmp(&b.x)).expect("the value field");
+        click_at(&mut h, field);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text("75".into()));
+        h.run_steps(2);
+        assert!(h.state().cad.as_ref().unwrap().panel_typing);
+        assert_eq!(constraints(h.state())[0].kind.value().unwrap().value, 100.0);
+        let second = badge(&h, "c2");
+        click_at(&mut h, second);
+        let (a, b) = line_ends(h.state());
+        assert!((a.minus(b).len() - 75.0).abs() < 1e-6, "the blur must apply the first value: {a:?}, {b:?}");
+        assert_eq!(constraints(h.state())[1].kind.value().unwrap().value, 20.0);
+    }
+
     /// Acceptance 5: the symbols are the editor's: the page's picture, the SVG image and the PDF
     /// are the same with constraints as without.
     #[test]

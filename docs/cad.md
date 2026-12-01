@@ -341,7 +341,8 @@ Distance, Radius and Angle, and **Show Constraints** (the symbols on or off). Th
   geometry; Delete (or `ui.cadDelete`) removes it, one Undo step that Undo brings back. The
   Properties pane shows its type, the geometry it holds, whether it is met and, for a driving
   dimension, its value: typed (a number or a parameter) or picked from the `{x}` menu of the
-  calculations' parameters, the geometry follows. **Delete constraint** removes it there too.
+  calculations' parameters, the geometry follows. Clicking the sheet or a symbol also applies
+  the value being edited. **Delete constraint** removes it there too.
 - **Status line.** With constraints, the status line says *Constraints: solved (n)*, or names
   those not met (*Constraints not met: c2 Vertical*). A constraint the drawing can't take
   (in conflict with others) is not added and nothing moves; the status line and the prompt
