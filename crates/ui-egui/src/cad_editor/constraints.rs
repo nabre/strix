@@ -972,11 +972,16 @@ fn highlight(painter: &egui::Painter, view: View, g: &Geo, d: &Drawing, color: C
     }
 }
 
+/// How wide a symbol is with a driving value's `text`.
+fn badge_width(painter: &egui::Painter, text: Option<&str>) -> f32 {
+    BADGE + text.map_or(0.0, |t| painter.layout_no_wrap(t.to_string(), FontId::proportional(11.0), INK).size().x + 4.0)
+}
+
 /// One symbol at `at` (its centre-left): the constraint's icon, and a driving value's text.
 fn badge(painter: &egui::Painter, at: Pos2, icon: &str, text: Option<&str>, (ink, paper, edge): (Color32, Color32, Color32)) -> Rect {
     let font = FontId::proportional(11.0);
     let galley = text.map(|t| painter.layout_no_wrap(t.to_string(), font, ink));
-    let w = BADGE + galley.as_ref().map_or(0.0, |g| g.size().x + 4.0);
+    let w = badge_width(painter, text);
     let r = Rect::from_min_size(pos2(at.x - BADGE / 2.0, at.y - BADGE / 2.0), vec2(w, BADGE));
     painter.rect_filled(r, 3.0, paper);
     painter.rect_stroke(r, 3.0, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
@@ -1004,7 +1009,7 @@ pub(super) fn paint(ed: &mut CadEditor, painter: &egui::Painter, view: View, hov
     let mut badges = Vec::new();
     if ed.constraint.show || tool.is_some() {
         let check = ed.constraint.check().cloned().unwrap_or_default();
-        let mut stacked: HashMap<(i32, i32), usize> = HashMap::new();
+        let mut stacked: HashMap<(i32, i32), f32> = HashMap::new();
         for c in d.constraints.iter().take(MAX_SHOWN) {
             let make = Make::of(&c.kind);
             let unmet = check.unsatisfied.contains(&c.id) || check.unchecked.contains(&c.id);
@@ -1034,9 +1039,12 @@ pub(super) fn paint(ed: &mut CadEditor, painter: &egui::Painter, view: View, hov
             for g in places {
                 let Some((at, step)) = anchor(view, &g, d) else { continue };
                 let key = ((at.x / 4.0).round() as i32, (at.y / 4.0).round() as i32);
-                let k = stacked.entry(key).or_insert(0);
-                let at = at + step * *k as f32;
-                *k += 1;
+                // Further symbols there go after this one, past its value's text too.
+                let dir = step.normalized();
+                let size = vec2(badge_width(painter, text.as_deref()), BADGE);
+                let offset = stacked.entry(key).or_insert(0.0);
+                let at = at + dir * *offset;
+                *offset += dir.x.abs() * size.x + dir.y.abs() * size.y + 2.0;
                 if !painter.clip_rect().expand(40.0).contains(at) {
                     continue;
                 }
@@ -1301,8 +1309,8 @@ mod tests {
             {"id": "e2", "type": "circle", "c": [50, 30], "r": 10}]});
         let mut constrained = plain.clone();
         constrained["constraints"] = json!([
-            {"id": "c1", "type": "horizontal", "on": ["e1"]},
             {"id": "c2", "type": "distance", "on": ["e1"], "value": 100},
+            {"id": "c1", "type": "horizontal", "on": ["e1"]},
             {"id": "c3", "type": "radius", "on": ["e2"], "value": 10}]);
         let out = |drawing: &Value| {
             let mut s = wordcraft_engine::Session::new(wordcraft_doc::Document::new());
@@ -1325,7 +1333,14 @@ mod tests {
         // The editor itself draws them, one per constraint (the coincidence of none here).
         let mut h = harness(app_with(constrained, &[]));
         h.run_steps(2);
-        assert_eq!(h.state().cad.as_ref().unwrap().constraint.badges.len(), 3);
+        let badges = h.state().cad.as_ref().unwrap().constraint.badges.clone();
+        assert_eq!(badges.len(), 3);
+        // Two on the same line stack side by side, the value's text not covered.
+        for (i, (a, _)) in badges.iter().enumerate() {
+            for (b, _) in badges.iter().skip(i + 1) {
+                assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} overlaps {b:?}");
+            }
+        }
         h.state_mut().run("ui.cadConstraint", json!({"show": false})).unwrap();
         h.run_steps(2);
         assert!(h.state().cad.as_ref().unwrap().constraint.badges.is_empty(), "hidden with Show Constraints off");
