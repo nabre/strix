@@ -67,7 +67,7 @@ fn unique_part(part: String, used: &mut Vec<String>) -> String {
     out
 }
 
-fn collect_variant_names(s: &Session) -> Vec<String> {
+pub(super) fn collect_variant_names(s: &Session) -> Vec<String> {
     let layout = scan(s);
     let max_v = layout.exercises.iter().map(|e| e.data.variants.len()).max().unwrap_or(0);
     if max_v == 0 {
@@ -85,7 +85,7 @@ fn collect_variant_names(s: &Session) -> Vec<String> {
         .collect()
 }
 
-fn apply_variant_to_session(sess: &mut Session, vi: usize) {
+pub(super) fn apply_variant_to_session(sess: &mut Session, vi: usize) {
     let layout = scan(sess);
     for (ei, ex) in layout.exercises.iter().enumerate() {
         if !ex.data.variants.is_empty() {
