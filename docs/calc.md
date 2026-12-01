@@ -576,15 +576,20 @@ notation, in `crates/engine/tests/gallery_calculations.rs`):
   and `B = ■(5&6@7&8)`. Then `A + B = ■(6&8@10&12)` and `A·B = ■(19&22@43&50)`.
   Addition and subtraction require the same shape and dimension. In a matrix product, the
   number of left columns must match the number of right rows. A scalar can multiply a matrix
-  on either side. A matrix times a vector returns a vector. For example, with
-  `F = ■(1&2@3&4) kN`, `F·[2; 3] = [8; 18] kN`. Products multiply the operands' units.
-- `A^T = ■(1&3@2&4)` swaps rows and columns and keeps their unit. `A^(-1)` inverts a
-  nonsingular square matrix and gives its reciprocal unit. `det(A)`, `det(■(…))` and
-  `|■(1&2@3&4)|` give the determinant. Its unit is the matrix unit raised to the number of
-  rows. Whole cells give a whole determinant. Other cells keep their scale, including cells in µm.
+  on either side, and a matrix can be divided by a nonzero scalar (`A/2`), which also supports
+  trailing units with a denominator such as `K = ■(2&-1@-1&2) kN/m` or `R = ■(1&0@0&1) 1/m`.
+  A matrix times a vector returns a vector (`F = ■(1&2@3&4) kN`, `F·[2; 3] = [8; 18] kN`).
+  Products and quotients combine the operands' units.
+- `A^T = ■(1&3@2&4)` swaps rows and columns and keeps their unit; `^T` also works inside
+  compound expressions (`C = A^T·B`, `(A·B)^T`) and stays `^T` in steps even when a parameter
+  `T` is defined. `A^(-1)` inverts a nonsingular square matrix and gives its reciprocal unit
+  (`A^(-1)·b` solves `A·x = b`). `det(A)`, `det(■(…))` and `|■(1&2@3&4)|` give the
+  determinant. Its unit is the matrix unit raised to the number of rows. Whole cells give a
+  whole determinant. Other cells keep their scale, including cells in µm.
 - A matrix has at most 8 × 8 cells of one dimension. A literal with one row or one column
   continues to read as a vector (`■(6@3@2) = [6; 3; 2]`). Use `val()` on an uncertain
-  entry or operand to keep just its nominal value before matrix arithmetic.
+  entry or operand to keep just its nominal value before matrix arithmetic. A vector on the
+  left (`v·A`) and determinant bars on a matrix name (`|A|`; use `det(A)`) are not supported.
 - **Cases**: `{█(−x,&x<0@x,&x≥0)┤`, each value followed by its condition (`<  ≤  >  ≥  =  ≠`,
   several at once as in `0≤x≤2`, or `otherwise`); the first case whose condition holds is the
   value, and the others are not evaluated, so a case may be undefined where it does not apply.
@@ -956,10 +961,10 @@ none of them.
 
 ## Revision history
 
+- 2026-12-01: matrices are worksheet values with units and grid-shaped results. Added addition, subtraction, scalar multiplication and division (including units with denominators), matrix and matrix-vector products, transposition (also in compound expressions and steps) and inversion. Determinants also accept named matrices.
 - 2026-12-01: put right in the fifth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain a slope that goes to zero counts as zero, so an equation flat there (`sqrt(x − 1)·(x + y − 2.1) = 0` beside `x + y = 2.1`) pins nothing down and the family defines nothing.
 - 2026-11-30: put right in the fourth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain the rank is read from the side where the equations are defined, so a unique root there (`sqrt(x − 1) + y = 1.1`, `x + y = 2.1; x < 1.5`) is kept and a family (`x + y = 2.1`, `sqrt(x + y − 2.1) = 0`) still defines nothing.
 - 2026-11-30: put right in the third review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system already at the limit is too large with it (it was solved alone, and a function whose calls multiply exhausted the memory there); a solution at the edge of an equation's domain is not taken for pinned down; a constant (`π`) is a datum; an element read by its subscript keeps its value when a parameter of its name comes later; a sum's variable wins over a parameter of its name the equation captured; a sum's variable renamed for an argument takes a name the operand doesn't use, and a parameter spelled like an element is not renamed with it; a regular root close to singular is kept, judged on the error of the derivatives' estimate and the Newton step still to take; relations of names alone give their places on a full waiting list to equations with data.
-- 2026-12-01: matrices are worksheet values with units and grid-shaped results. Added addition, subtraction, scalar and matrix products, matrix-vector products, transposition and inversion. Determinants also accept named matrices.
 - 2026-11-30: put right in the second review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system reports a function whose calls multiply (it fell back to the single solve and its memory); an equation flat at the solution (`(x + y − 2.1)² = 0`) and a double root are told singular, and a double root no longer hides a regular one; a relation of names alone waits for an equation with a datum (`x = y` before `x + y = 10`); the errors of a system an equation of one unknown has joined are its own, and it joins a system it overdetermines; element reads (`r_1`) keep their vector, and a name an equation read with a value is never its unknown; sums with constant limits count as linear; a dependent system is not put back on a full waiting list; a function's arguments stay with their parameters under a sum's variable, which is renamed when an argument reads it.
 - 2026-11-30: put right in the review of pull request 144 (`crates/calc/src/system.rs`): a function whose calls multiply when opened is an error, not an exhausted memory; two equal nonlinear equations define nothing (they assigned one of infinitely many solutions); `x + y = 1e20`, `x − y = 0` is solved (the constant swallowed the coefficients, so it looked inconsistent); an equation of names alone (`x = y`) and one of one unknown (`2·x = 4`) complete a waiting system; a waiting equation keeps the values it was written with (a later `d := 20` changed it); dimensions settled by both equations together (`x·y = 12 m^5`, `x/y = 3 m`); `x + y + z = 1`, `x + y + z = 2` are inconsistent before the system is complete; more equations than unknowns is reported on each; a system too large is reported on all its equations; a full waiting list still lets a waiting system be completed.
 - 2026-11-30: systems of equations across regions (`crates/calc/src/system.rs`): an equation with several unknowns waits until the equations that follow complete its system, then they are solved together (linear by elimination, nonlinear by damped Newton within the conditions on the unknowns), the dimension of each unknown deduced from the equations; the values are written after the equation that completes it (`x − y = 2 m ⇒ x = 6 m; y = 4 m`, a line each with Result Layout on lines); inconsistent, dependent and oversized systems are reported on their equations without stopping the sheet. See *Systems of equations*.
