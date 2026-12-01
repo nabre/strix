@@ -5,11 +5,14 @@
 //!
 //! It is turned on and off per exercise (`exercise.resultsTable {"on"}`); the setting is kept on
 //! the exercise control (a `strix:exerciseResultsTable` element Word ignores), so the table comes
-//! back as it was after saving. The table itself is a top-level table right after the exercise,
-//! in a read-only content control tagged `strix:resultsTable` that can't be deleted by accident;
-//! it is the corrected copy's: an exercise whose solution is hidden (the students' copy) hides
-//! its table too, as hidden text. A table no exercise asks for (its exercise deleted, turned off,
-//! or moved away from it) goes.
+//! back as it was after saving. The table itself comes right after the exercise, in a block
+//! content control tagged `strix:resultsTable` whose content can't be edited: a heading paragraph
+//! opens it, the table follows, an empty paragraph closes it. The control's markers are in those
+//! paragraphs, so the editing guards (typing, deleting text or a row) see the table inside it, as
+//! they see the results summary. It is the corrected copy's: an exercise whose solution is hidden
+//! (the students' copy) hides it too, as hidden text. One no exercise asks for (its exercise
+//! deleted, turned off, or another put in between) goes; deleted whole while its exercise still
+//! asks for it, it comes back.
 //!
 //! A calculation's result `M = 30,375 kN·m` gives the symbol `M` (written as an equation, so
 //! `V_B` shows its subscript), the value `30,375` and the unit `kN·m`, exactly as the summary
@@ -29,7 +32,7 @@ use wordcraft_doc::table::{Cell, Row as TableRow, Table};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
 use super::items::{self, Mode};
-use super::{Layout, Part, TAG_EXERCISE, control, exercise_at_caret, exercise_words, scan};
+use super::{Layout, Part, STYLE_HEADING, TAG_EXERCISE, control, exercise_at_caret, exercise_words, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
 /// The tag of the table's content control.
@@ -102,12 +105,46 @@ fn set_on(s: &mut Session, start: usize, on: bool) -> Result<(), CmdError> {
     Ok(())
 }
 
-fn table_control(t: &Table) -> Option<&ContentControl> {
-    t.controls.open.iter().find(|c| c.tag == TAG_RESULTS_TABLE)
+/// The results tables of the body: the first and last top-level block of each one's control
+/// (its heading paragraph and its closing paragraph), in order.
+fn blocks(s: &Session) -> Vec<(usize, usize)> {
+    s.doc
+        .control_ranges(StoryRef::Body)
+        .into_iter()
+        .filter(|r| r.control.tag == TAG_RESULTS_TABLE && r.start.path.0.len() == 1 && r.end.path.0.len() == 1)
+        .filter_map(|r| Some((*r.start.path.0.first()? as usize, *r.end.path.0.first()? as usize)))
+        .collect()
 }
 
-fn is_results_table(b: &Block) -> bool {
-    matches!(b, Block::Table(t) if table_control(t).is_some())
+/// Whether `(from, to)` is a results table as Strix makes it: heading, table, closing paragraph.
+fn well_formed(s: &Session, (from, to): (usize, usize)) -> bool {
+    to == from + 2
+        && matches!(s.doc.body.get(from).map(|b| &**b), Some(Block::Para(_)))
+        && matches!(s.doc.body.get(from + 1).map(|b| &**b), Some(Block::Table(_)))
+        && matches!(s.doc.body.get(to).map(|b| &**b), Some(Block::Para(_)))
+}
+
+/// The heading over the table, in the exercise's language (told by its words).
+fn heading(w: &super::words::Words) -> &'static str {
+    match w.exercise {
+        "Esercizio" => "Tabella dei risultati",
+        "Exercice" => "Tableau des résultats",
+        "Aufgabe" => "Ergebnistabelle",
+        _ => "Results table",
+    }
+}
+
+/// The heading paragraph's own text (after the control's start marker).
+fn heading_text(p: &Paragraph) -> String {
+    p.text.chars().filter(|&c| c != OBJ).collect::<String>().trim().to_string()
+}
+
+/// The control opening in paragraph `p`, if it is the results table's.
+fn opener(p: &Paragraph) -> Option<ContentControl> {
+    p.objects.iter().find_map(|o| match o {
+        InlineObject::ControlStart { control } if control.tag == TAG_RESULTS_TABLE => Some((**control).clone()),
+        _ => None,
+    })
 }
 
 /// The last top-level block of exercise `e`.
@@ -323,9 +360,15 @@ fn shape(t: &Table) -> (Vec<Vec<String>>, usize) {
     (rows, t.grid.len())
 }
 
-/// A new table's control: read-only, can't be deleted.
+/// A new table's control: its content can't be edited; deleted whole, it comes back while its
+/// exercise asks for it (so a selection over an exercise and its table deletes both).
 fn new_control() -> ContentControl {
-    control(TAG_RESULTS_TABLE, "Results table", ControlLock::SdtContentLocked)
+    control(TAG_RESULTS_TABLE, "Results table", ControlLock::ContentLocked)
+}
+
+/// The three blocks of a results table: the heading opening `ctl`, `table`, the closing paragraph.
+fn made(ctl: ContentControl, title: &str, table: Table) -> [Arc<Block>; 3] {
+    [para_block(para(STYLE_HEADING, title, vec![ctl], 0, None)), Arc::new(Block::Table(table)), para_block(para("Normal", "", Vec::new(), 1, None))]
 }
 
 /// Every exercise that asks for a results table has one right after it, its rows from `answers`
@@ -333,20 +376,16 @@ fn new_control() -> ContentControl {
 /// every other results table goes. Whether anything changed.
 pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String>>) -> bool {
     let mut changed = false;
-    // The tables no exercise asks for (or a second one after the same exercise), from the last.
+    // The tables no exercise asks for (or not as Strix makes them), from the last.
     let layout = scan(s);
-    let stale: Vec<usize> = s
-        .doc
-        .body
-        .iter()
-        .enumerate()
-        .filter(|(i, b)| is_results_table(b) && !owner(&layout, *i).is_some_and(|e| is_on(s, &layout, e)))
-        .map(|(i, _)| i)
+    let stale: Vec<(usize, usize)> = blocks(s)
+        .into_iter()
+        .filter(|&(from, to)| !well_formed(s, (from, to)) || !owner(&layout, from).is_some_and(|e| is_on(s, &layout, e)))
         .collect();
-    for i in stale.into_iter().rev() {
-        if i < s.doc.body.len() {
-            s.doc.body.remove(i);
-            shift_removed(s, i, i);
+    for (from, to) in stale.into_iter().rev() {
+        if from <= to && s.doc.body.get(from..=to).is_some() {
+            s.doc.body.drain(from..=to);
+            shift_removed(s, from, to);
             changed = true;
         }
     }
@@ -354,6 +393,7 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
         s.doc.ensure_nonempty();
     }
     let layout = scan(s);
+    let have = blocks(s);
     // From the last exercise, so a table put in leaves the blocks before it where they were.
     for e in (0..layout.exercises.len()).rev() {
         if !is_on(s, &layout, e) {
@@ -363,39 +403,53 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
         let at = last + 1;
         let rows = rows(s, &layout, e, answers);
         let w = exercise_words(s, &layout, e);
+        let title = heading(w);
         let width = items::text_width_at(s, last);
-        let mut new = build(&rows, w, width);
-        match s.doc.body.get(at).map(|b| &**b) {
-            Some(Block::Table(old)) if table_control(old).is_some() => {
-                if shape(old) != shape(&new) {
-                    new.controls = old.controls.clone();
-                    new.props = old.props.clone();
-                    if let Some(b) = s.doc.body.get_mut(at) {
-                        *b = Arc::new(Block::Table(new));
-                    }
-                    changed = true;
-                }
-            }
-            _ => {
-                new.controls.open.push(new_control());
-                new.controls.close = 1;
-                let at = at.min(s.doc.body.len());
-                s.doc.body.insert(at, Arc::new(Block::Table(new)));
-                shift_inserted(s, at, 1);
-                // A paragraph after it, so the text can go on after the table (before the
-                // results summary or at the end of the document).
-                let follows = layout.parts.get(at).map(|(_, part)| *part);
-                if matches!(follows, None | Some(Part::Results)) || !matches!(s.doc.body.get(at + 1).map(|b| &**b), Some(Block::Para(_))) {
-                    s.doc.body.insert(at + 1, para_block(Paragraph::new()));
-                    shift_inserted(s, at + 1, 1);
+        let new = build(&rows, w, width);
+        if have.contains(&(at, at + 2)) {
+            // Its table and heading rebuilt when they differ; the control stays.
+            if let Some(Block::Table(old)) = s.doc.body.get(at + 1).map(|b| &**b)
+                && shape(old) != shape(&new)
+            {
+                let mut new = new;
+                new.props = old.props.clone();
+                if let Some(b) = s.doc.body.get_mut(at + 1) {
+                    *b = Arc::new(Block::Table(new));
                 }
                 changed = true;
             }
+            if let Some(Block::Para(p)) = s.doc.body.get(at).map(|b| &**b)
+                && heading_text(p) != title
+            {
+                let ctl = opener(p).unwrap_or_else(new_control);
+                let mut np = para(STYLE_HEADING, title, vec![ctl], 0, None);
+                np.props = p.props.clone();
+                if let Some(b) = s.doc.body.get_mut(at) {
+                    *b = para_block(np);
+                }
+                changed = true;
+            }
+        } else {
+            let at = at.min(s.doc.body.len());
+            for (k, b) in made(new_control(), title, new).into_iter().enumerate() {
+                s.doc.body.insert(at + k, b);
+            }
+            shift_inserted(s, at, 3);
+            // A paragraph after it, so the text can go on after the table (before the results
+            // summary or at the end of the document).
+            let follows = layout.parts.get(at).map(|(_, part)| *part);
+            if matches!(follows, None | Some(Part::Results)) || !matches!(s.doc.body.get(at + 3).map(|b| &**b), Some(Block::Para(_))) {
+                s.doc.body.insert(at + 3, para_block(Paragraph::new()));
+                shift_inserted(s, at + 3, 1);
+            }
+            changed = true;
         }
         // The corrected copy's: hidden with the solution.
         let hide = !layout.exercises.get(e).is_some_and(|x| x.show.solution);
-        if let Some(b) = s.doc.body.get_mut(at) {
-            changed |= super::show::set_hidden(b, hide);
+        for i in at..=at + 2 {
+            if let Some(b) = s.doc.body.get_mut(i) {
+                changed |= super::show::set_hidden(b, hide);
+            }
         }
     }
     if changed {
@@ -434,8 +488,8 @@ fn target(s: &Session, v: &Value, layout: &Layout) -> Result<usize, CmdError> {
     let in_table = (s.sel.focus.story == StoryRef::Body)
         .then(|| s.sel.focus.path.0.first().map(|&i| i as usize))
         .flatten()
-        .filter(|&i| s.doc.body.get(i).is_some_and(|b| is_results_table(b)))
-        .and_then(|i| owner(layout, i));
+        .and_then(|i| blocks(s).into_iter().find(|&(from, to)| (from..=to).contains(&i)))
+        .and_then(|(from, _)| owner(layout, from));
     exercise_at_caret(s)
         .or(in_table)
         .or_else(|| (layout.exercises.len() == 1).then_some(0))
@@ -485,11 +539,10 @@ mod tests {
     }
 
     fn tables(s: &Session) -> Vec<&Table> {
-        s.doc
-            .body
-            .iter()
-            .filter_map(|b| match &**b {
-                Block::Table(t) if table_control(t).is_some() => Some(t),
+        blocks(s)
+            .into_iter()
+            .filter_map(|(from, _)| match s.doc.body.get(from + 1).map(|b| &**b) {
+                Some(Block::Table(t)) => Some(t),
                 _ => None,
             })
             .collect()
@@ -557,10 +610,12 @@ mod tests {
             assert!(lines.iter().any(|l| l == &format!("{q} {sym} = {value} {unit}")), "{lines:?} lacks {q} {sym} = {value} {unit}");
         }
         // Right after the exercise, outside it, and a paragraph after it.
-        let i = s.doc.body.iter().position(|b| is_results_table(b)).unwrap();
+        let (i, end) = blocks(&s)[0];
+        assert!(well_formed(&s, (i, end)));
         let layout = scan(&s);
         assert_eq!(owner(&layout, i), Some(0));
-        assert!(matches!(s.doc.body.get(i + 1).map(|b| &**b), Some(Block::Para(_))));
+        assert!(layout.parts[i..=end].iter().all(|(e, _)| e.is_none()));
+        assert!(matches!(s.doc.body.get(end + 1).map(|b| &**b), Some(Block::Para(p)) if p.objects.is_empty()));
         // A second call changes nothing; one undo takes the table away.
         run(&mut s, "exercise.resultsTable", json!({"on": true}));
         assert_eq!(tables(&s).len(), 1);
@@ -608,7 +663,7 @@ mod tests {
         let r = run(&mut s, "exercise.resultsTable", json!({"on": false}));
         assert_eq!(r, json!({"exercise": 1, "on": false, "rows": []}));
         assert!(tables(&s).is_empty());
-        assert!(!s.doc.body.iter().any(|b| is_results_table(b)));
+        assert!(blocks(&s).is_empty());
     }
 
     /// Criterion 4: saved as .docx and opened again, the table is there and still follows.
@@ -682,8 +737,38 @@ mod tests {
         run(&mut s, "exercise.delete", json!({"exercise": 1}));
         assert_eq!(tables(&s).len(), 1);
         let layout = scan(&s);
-        let i = s.doc.body.iter().position(|b| is_results_table(b)).unwrap();
-        assert_eq!(owner(&layout, i), Some(0));
+        assert_eq!(owner(&layout, blocks(&s)[0].0), Some(0));
+    }
+
+    /// From review: the table's control sat on the table's edges, where the editing guards don't
+    /// look, so typing in a cell and deleting a row went through. Its markers are in paragraphs
+    /// around the table now: both are refused and the table stays as Strix made it.
+    #[test]
+    fn typing_and_deleting_rows_are_refused() {
+        let mut s = calc();
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        let before = grid(&s);
+        run(&mut s, "select.text", json!({"text": "Symbol"}));
+        assert!(s.sel.focus.path.cell().is_some(), "the selection is in the table");
+        assert!(s.run("text.insert", &json!({"text": "X"})).is_err());
+        assert!(s.run("text.delete", &json!({})).is_err());
+        assert!(s.run("table.deleteRow", &json!({})).is_err());
+        assert!(s.run("table.deleteColumn", &json!({})).is_err());
+        assert_eq!(grid(&s), before, "nothing changed, even before exercise.update");
+        // The heading takes no typing either.
+        run(&mut s, "select.text", json!({"text": "Results table"}));
+        assert!(s.run("text.insert", &json!({"text": "X"})).is_err());
+        assert_eq!(grid(&s), before);
+        // Deleted whole while its exercise asks for it, it comes back.
+        let (from, to) = blocks(&s)[0];
+        s.sel = crate::Selection {
+            anchor: wordcraft_doc::Pos::new(StoryRef::Body, super::super::body_path(from), 0),
+            focus: wordcraft_doc::Pos::new(StoryRef::Body, super::super::body_path(to + 1), 0),
+        };
+        run(&mut s, "text.delete", json!({}));
+        run(&mut s, "exercise.update", json!({}));
+        assert_eq!(blocks(&s).len(), 1);
+        assert_eq!(grid(&s), before);
     }
 
     /// From review: turning a table on or off moved the selection onto other text (the next

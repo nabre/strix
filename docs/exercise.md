@@ -21,7 +21,7 @@ deleted; the automatic parts can't be edited):
 | Solution | `strix:exercise.solution` | can't delete | a heading (Risoluzione), then each question repeated with its free working under it |
 | Repeated question | `strix:exercise.prompt` | read-only | `a) …`: one per question, rebuilt automatically; the working after it stays |
 | Results summary | `strix:results` | read-only | at the very end of the document, **one for all exercises**; each result is written as an equation (subscripts built up, units upright in the unit colour, as the calculations show them: *a) V<sub>B</sub> = 14.075 kN*), not a calculation; several results of one question side by side with `; `; a warning or *risultato non indicato* stays text |
-| Results table | `strix:resultsTable` | read-only (a top-level table) | right after an exercise that asks for one (`exercise.resultsTable {"on": true}`): a row per result of each question — question, symbol, value, unit; see Results table |
+| Results table | `strix:resultsTable` | read-only (heading, table, closing paragraph) | right after an exercise that asks for one (`exercise.resultsTable {"on": true}`): a row per result of each question — question, symbol, value, unit; see Results table |
 
 **Editing keeps the structure.** Backspace and Delete never join a paragraph across the edge of
 a part (the statement into the title, a question into the statement, the title into the paragraph
@@ -578,10 +578,14 @@ one undo step; without `on` the command only reads it → `{"exercise", "on", "r
 
 The setting is kept on the exercise control (a `strix:exerciseResultsTable` element Word
 ignores), so a saved document (.docx too) opens with its table, still kept up to date. The table
-is a top-level table in a read-only content control tagged `strix:resultsTable` that can't be
-deleted by accident; a table no exercise asks for (its exercise deleted, its setting off, or
-another exercise put in between) goes, and the exercise that asks for one gets it back right
-after it. Word sees an ordinary table (`cmd/exercise/results_table.rs`).
+sits in a block content control tagged `strix:resultsTable` whose content can't be edited: a
+heading paragraph (*Tabella dei risultati*, in the exercise's language) opens it, the table
+follows, an empty paragraph closes it. Typing in it, deleting its text, a row or a column is
+refused, as in the results summary. A selection over the exercise and its table deletes both;
+deleted alone while its exercise still asks for it, the table comes back. A table no exercise asks
+for (its exercise deleted, its setting off, or another exercise put in between) goes, and the
+exercise that asks for one gets it back right after it. The selection stays on its text when a
+table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs`).
 
 ## Commands
 
