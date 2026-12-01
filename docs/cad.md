@@ -355,6 +355,9 @@ Distance, Radius and Angle, and **Show Constraints** (the symbols on or off). Th
   symbol), `{"show": bool}`, `{"delete": true}` (the selected one); it returns
   `{"selected", "show", "status"}` (the status line's words).
 
+The editor screenshot shows the Constraints group, a selected driving Distance and its
+Properties pane, and nine solved constraints. [Screenshot from `ui_shot`](https://github.com/user-attachments/assets/c0c97718-dabc-4746-90cc-09044b1d4ec1)
+
 ## Precision: the geometry kernel (`crates/cad/src/kernel.rs`)
 
 Snaps, grips and measures work on the exact curves (segments, circles, arcs, polyline bulges),
