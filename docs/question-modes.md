@@ -1,10 +1,10 @@
 # Question modes
 
 > **Status:** a mode per question (open, multiple choice, true/false, calculation, CAD drawing,
-> worked example, inline completion, matching), mixed in one quiz; figures to complete through
-> the CAD drawing's answer layers and entities · **Last updated:** 2026-11-17 · **Change:** docs
-> brought up to date with the code (the planned stages that landed moved out of Next; the Show
-> Solution path).
+> worked example, inline completion, matching, ordering), mixed in one quiz; figures to complete
+> through the CAD drawing's answer layers and entities · **Last updated:** 2026-12-01 ·
+> **Change:** ordering questions (*ordinamento*), in the commands; the Question Settings
+> controls for them are still to come.
 
 Strix's teaching side is built for **assessment moments** (*momenti di valutazione*): tests,
 classwork, homework, a worked example handed out before them. The unit is the **exercise**
@@ -34,6 +34,7 @@ a master document).
 | **True or false** | `trueFalse` | two empty boxes on the statement's line, in the V and F columns | the right one ticked | `c) V` (the column's initial in the exercise's language: V, T, W) |
 | **Calculation** | `calc` | a squared space for the working, then `Answer: A = ______ cm²` | the working (live equations) and `Answer: A = 15 cm²` | `d) A = 15 cm²` |
 | **CAD drawing** | `drawing` | a squared space (8 cm) to draw in | the solution's CAD drawing in the space | — |
+| **Ordering** | `ordering` | the items shuffled, an empty box before each (`[   ]  A. Seconda`) | the right position in each box (`[ 2 ]  A. Seconda`) | `e) B, D, A, C` |
 
 A **problem** (statement, data, questions, a worked solution after them) stays the exercise kind
 for long multi-step problems; the modes above are for **quizzes**, where the exercise *is* its
@@ -109,13 +110,36 @@ and the student draws on the squares.
 A figure **given** to the student (the beam to analyse, the triangle to measure) is not an
 answer: it goes in the statement or among the questions as an ordinary CAD drawing, as today.
 
+### Ordering
+
+The student puts a list of items in order (the phases of mitosis, the events of a war, the
+steps of a procedure) by writing each item's position in the box in front of it.
+
+- The teacher writes the items **in the right order** (`"items": ["Profase", "Metafase",
+  "Anafase", "Telofase"]`): at most 26, clipped as options are, empty ones left out.
+- The answer part shows them **shuffled**, one generated row per item (`strix:orderingRow`,
+  locked like a matching's rows), each with its letter: `[   ]  A. Anafase`. The order is
+  deterministic for the exercise, the question and the variant: the same every time the
+  document is opened, another one in each variant (Fila A, Fila B…), and never the right order
+  when there are two items or more.
+- The corrected copy writes each item's right position in its box (`[ 3 ]  A. Anafase`); the
+  students' copy leaves the boxes empty. The rows are the same in both copies, so the page
+  layout is identical.
+- The results summary gives the rows' letters in the right order (`c) B, D, A, C`: the first
+  item is on row B, the second on row D…), as does the synoptic table of the assessment pack.
+- A question with no items shows one row (`…`); Exercise Check warns about one with fewer than
+  two items.
+- `exercise.questionMode` converts to and from the other modes: from multiple choice the options
+  become the items, to multiple choice the items become the options (none ticked); the items
+  stay with the question's settings through other modes. Mode and items survive saving to
+  .docx (in the answer control's settings).
+
 ## Next
 
-- **Ordering** (*ordinamento*): items to put in order, keeping the two-copies rule and giving its
-  line to the summary.
+- Ordering in Question Settings: the mode in the selector and an Items box (one per line).
 - A worked example numbered on its own (*Esempio 1*) instead of in the exercises' numbering.
 
-Landed from the stages planned here: the **worked example** (`worked`: its solution always shown,
+Landed from the stages planned here: **ordering** (above), the **worked example** (`worked`: its solution always shown,
 no points, no row in the scores table), **inline completion** and **matching** (below, Laboratory
 and completion questions), and the **figure to complete** (a CAD drawing whose answer layers or
 entities are hidden in the students' copy: [cad.md](cad.md), Completion drawings).
@@ -127,14 +151,15 @@ rationales (`strix:rationale`) and a deterministic per-variant option permutatio
 
 | Id | Mode parameters |
 |---|---|
-| `exercise.insert` | `"kind": "open" \| "choice" \| "trueFalse" \| "calc" \| "drawing"` (the first questions' mode); per question `"type"` (its own mode) and, for a drawing, `"drawing"` (its CAD source) |
-| `exercise.addQuestion` | `"type"` (default: like the last question), `"drawing"` |
-| `exercise.questionMode` | `"type": "open" \| "choice" \| "trueFalse" \| "calc" \| "drawing"` — converts an existing quiz question's answer part in place while preserving its question paragraph, points, space settings, working equations and choice options |
+| `exercise.insert` | `"kind": "open" \| "choice" \| "trueFalse" \| "calc" \| "drawing" \| "worked" \| "cloze" \| "matching" \| "ordering"` (the first questions' mode); per question `"type"` (its own mode) and, for a drawing, `"drawing"` (its CAD source), for an ordering `"items"` (in the right order) |
+| `exercise.addQuestion` | `"type"` (default: like the last question), `"drawing"`, `"items"` |
+| `exercise.questionMode` | `"type": "open" \| "choice" \| "trueFalse" \| "calc" \| "drawing" \| "worked" \| "cloze" \| "matching" \| "ordering"` — converts an existing quiz question's answer part in place while preserving its question paragraph, points, space settings, working equations and choice options |
 | `exercise.questionPoints` | `"points": number \| null` — sets or clears a question's points on both problems and quizzes |
-| `exercise.questions` | sets/reports `"type"`, `"points"`, `"tolerance"` (for `calc`, e.g. `"2%"` or `"0.1 cm"`, shown as an interval on the teacher copy), `"shuffleChoices"` and `"rationales"` (for `choice`), plus `"trueFalse"` and `"inline"` (a choice: True and False as its two options; `inline` when they are boxes on the statement's line, which never shuffle nor take notes, false when they are options on lines of their own), and `"line"`, `"result"`, `"workingPos"`, `"scale"`, `"cadSelect"` |
+| `exercise.questions` | sets/reports `"type"`, `"points"`, `"tolerance"` (for `calc`, e.g. `"2%"` or `"0.1 cm"`, shown as an interval on the teacher copy), `"shuffleChoices"` and `"rationales"` (for `choice`), `"items"` (for `ordering`, in the right order; setting them adds or removes rows), plus `"trueFalse"` and `"inline"` (a choice: True and False as its two options; `inline` when they are boxes on the statement's line, which never shuffle nor take notes, false when they are options on lines of their own), and `"line"`, `"result"`, `"workingPos"`, `"scale"`, `"cadSelect"` |
 
 ## Revision history
 
+- 2026-12-01: ordering questions (`ordering`, *ordinamento*): items shuffled per exercise, question and variant behind empty boxes, the right positions in the corrected copy, the letters in the right order in the results summary and the pack's synoptic table; `items` in `exercise.insert`, `exercise.addQuestion` and `exercise.questions`; conversion to and from multiple choice.
 - 2026-11-30: `exercise.questions` reports `inline` for a multiple choice: a true or false statement answered on its line, told from True and False written as options of their own (which shuffle and take notes).
 
 - 2026-11-17: Docs brought up to date with the code: the status line; Next keeps only what is still planned (ordering, a worked example's own numbering), the worked example, inline completion, matching and figures to complete listed as landed; Show › Solution is on the Exercise and Series tabs.
