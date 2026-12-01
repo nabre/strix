@@ -288,6 +288,14 @@ fn a_singular_nonlinear_system_defines_nothing() {
     let results = run(&["x − y = 2.1", "sqrt(x − y − 2.1) = 0", "x ="]);
     assert!(matches!(results[1].error, Some(CalcError::Underdetermined(_))), "{:?}", results[1].error);
     assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+    // Flat at the edge, read from one side (it moves by h·√h for a step h of x, not at all for
+    // one of y): every x ≥ 1 with y = 2.1 − x is a solution, nothing is defined.
+    let results = run(&["x + y = 2.1", "sqrt(x − 1)·(x + y − 2.1) = 0", "x =", "y ="]);
+    for r in &results[..2] {
+        assert!(matches!(r.error, Some(CalcError::Underdetermined(_))), "{r:?}");
+    }
+    assert_eq!(results[2].error, Some(CalcError::UnknownName("x".into())));
+    assert_eq!(results[3].error, Some(CalcError::UnknownName("y".into())));
 }
 
 #[test]
@@ -296,6 +304,11 @@ fn a_unique_root_at_the_edge_of_a_domain_is_kept() {
     let results = run(&["sqrt(x − 1) + y = 1.1", "x + y = 2.1; x < 1.5", "x =", "y ="]);
     assert_eq!(results[1].error, None, "{:?}", results[1]);
     assert!(results[1].numeric);
+    assert!(approx(value(&results[2]).value, 1.0), "{:?}", results[2]);
+    assert!(approx(value(&results[3]).value, 1.1), "{:?}", results[3]);
+    // Both equations steep in x: their combinations still pin down x = 1, y = 1.1.
+    let results = run(&["sqrt(x − 1) + y = 1.1", "sqrt(x − 1) + 2·y = 2.2", "x =", "y ="]);
+    assert_eq!(results[1].error, None, "{:?}", results[1]);
     assert!(approx(value(&results[2]).value, 1.0), "{:?}", results[2]);
     assert!(approx(value(&results[3]).value, 1.1), "{:?}", results[3]);
     // A finite slope from the one side where the equation is defined.

@@ -74,6 +74,14 @@ const EDGE_RANK: f64 = 1e-6;
 /// Most evaluations finding one step at the edge of the equations' domain.
 const MAX_EDGE_SEARCH: usize = 64;
 
+/// The second step read at the edge of the equations' domain, beside the smallest: how the
+/// change grows from one to the other tells a slope that goes to zero or to infinity.
+const EDGE_RATIO: f64 = 16.0;
+
+/// How far above 1 (a finite slope) the growth of a change with the step may be for the slope
+/// still to count: `√h` grows as 0.5, `h·√h` as 1.5 (a slope that goes to zero).
+const EDGE_GROWTH: f64 = 0.25;
+
 /// An equation of a system: its sides, with the calls of user functions opened, and the values
 /// of the parameters it read where it was written.
 #[derive(Debug, Clone, PartialEq)]
@@ -1184,7 +1192,10 @@ impl<'a> System<'a> {
     /// its step, so for an equation that depends on the unknowns through one combination of them
     /// (`sqrt(x + y − 2.1)`), however steep, the row is that combination's coefficients, and two
     /// equations saying the same give proportional rows. An unknown that never moves the
-    /// equation by that amount within 1 % of its size counts by its secant over that step.
+    /// equation by that amount within 1 % of its size counts by its secant over that step. A
+    /// slope that goes to zero (the change grows faster than the step from [`EDGE_STEP`] to
+    /// [`EDGE_RATIO`] times it) counts as zero, and so does one within rounding over the
+    /// smallest step: `sqrt(x − 1)·(x + y − 2.1)` at `x = 1` pins nothing down.
     /// Rows are scaled to their largest entry; the error is [`EDGE_RANK`]. The derivatives are
     /// one-sided differences over the smallest step.
     fn edge_sensitivities(&self, u: &[f64], scales: &[f64]) -> Result<Option<Sensitivity>, CalcError> {
@@ -1213,20 +1224,21 @@ impl<'a> System<'a> {
             let mut found = None;
             for side in [1.0, -1.0] {
                 let (near, near_step) = moved(j, side * EDGE_STEP * size);
+                let (mid, mid_step) = moved(j, side * EDGE_RATIO * EDGE_STEP * size);
                 let (far, far_step) = moved(j, side * 1e-2 * size);
-                if let (Some(rn), Some(rf)) = (eval(&near)?, eval(&far)?)
+                if let (Some(rn), Some(rm), Some(rf)) = (eval(&near)?, eval(&mid)?, eval(&far)?)
                     && near_step != 0.0
+                    && mid_step != 0.0
                     && far_step != 0.0
                 {
-                    found = Some((side, size, near_step, rn, far_step, rf));
+                    found = Some(EdgeColumn { side, size, near_step, near: rn, mid_step, mid: rm, far_step, far: rf });
                     break;
                 }
             }
             let Some(column) = found else { return Ok(None) };
-            let (_, _, near_step, rn, _, _) = &column;
-            for (row, (a, b)) in jacobian.iter_mut().zip(rn.iter().zip(&r0)) {
+            for (row, (a, b)) in jacobian.iter_mut().zip(column.near.iter().zip(&r0)) {
                 if let Some(c) = row.get_mut(j) {
-                    *c = (a.0 - b.0) / near_step;
+                    *c = (a.0 - b.0) / column.near_step;
                 }
             }
             columns.push(column);
@@ -1234,13 +1246,32 @@ impl<'a> System<'a> {
         let mut rows = vec![vec![0.0; n]; m];
         for (i, (row, base)) in rows.iter_mut().zip(&r0).enumerate() {
             let change = |r: &[(f64, f64)]| r.get(i).map_or(0.0, |x| x.0) - base.0;
-            let target = columns.iter().map(|(_, _, _, rn, _, _)| change(rn).abs()).fold(0.0f64, f64::max);
-            // An equation that does not move beyond its rounding pins nothing down.
-            if !target.is_normal() || target <= 64.0 * f64::EPSILON * base.1 {
+            // How the change grows with the step, for each unknown that moves the equation
+            // beyond its rounding over the smallest step: about 1 for a finite slope, below 1
+            // for an infinite one, above 1 for a slope that goes to zero.
+            let rounding = 1e3 * f64::EPSILON * base.1;
+            let growth: Vec<Option<f64>> = columns
+                .iter()
+                .map(|c| {
+                    let (near, mid) = (change(&c.near).abs(), change(&c.mid).abs());
+                    let ratio = (c.mid_step / c.near_step).abs();
+                    (near > rounding && mid.is_normal() && ratio > 1.0).then(|| (mid / near).ln() / ratio.ln())
+                })
+                .collect();
+            // A slope that goes to zero is zero, however large its secant over a small step; an
+            // equation all of whose slopes go to zero is flat there and pins nothing down
+            // (`sqrt(x − 1)·(x + y − 2.1)` at `x = 1`).
+            let counts: Vec<bool> = growth.iter().map(|g| g.is_some_and(|g| g <= 1.0 + EDGE_GROWTH)).collect();
+            let target = columns.iter().zip(&counts).filter(|(_, k)| **k).map(|(c, _)| change(&c.near).abs()).fold(0.0f64, f64::max);
+            if !target.is_normal() {
                 continue;
             }
-            for (j, (entry, (side, size, near_step, rn, far_step, rf))) in row.iter_mut().zip(&columns).enumerate() {
-                let (near, far) = (change(rn), change(rf));
+            for (j, ((entry, c), counted)) in row.iter_mut().zip(&columns).zip(&counts).enumerate() {
+                if !counted {
+                    continue;
+                }
+                let EdgeColumn { side, size, near_step, far_step, .. } = c;
+                let (near, far) = (change(&c.near), change(&c.far));
                 let (moved_by, step) = if near.abs() >= target {
                     (near, *near_step)
                 } else if far.abs() < target || !far.is_finite() {
@@ -1425,6 +1456,20 @@ fn step(jacobian: &[Vec<f64>], r: &[(f64, f64)], weights: &[f64], damping: f64) 
         Elimination::Unique(z) => Some(z.iter().zip(&norms).map(|(z, s)| z / s).collect()),
         _ => None,
     }
+}
+
+/// An unknown read from one side at the edge of the equations' domain
+/// ([`System::edge_sensitivities`]): the side, its size, and three steps taken with the
+/// residuals there.
+struct EdgeColumn {
+    side: f64,
+    size: f64,
+    near_step: f64,
+    near: Vec<(f64, f64)>,
+    mid_step: f64,
+    mid: Vec<(f64, f64)>,
+    far_step: f64,
+    far: Vec<(f64, f64)>,
 }
 
 /// The equations' relative sensitivities at a solution ([`System::sensitivities`]).
