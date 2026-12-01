@@ -5,7 +5,10 @@ use crate::quantity::{Dim, Quantity, finite};
 use crate::units::{TEMPERATURE_DIM, affine, constant, dim_name, unit};
 use crate::{CalcError, MAX_CALL_DEPTH, MAX_SHEET_STEPS, MAX_STEPS, MAX_VALUES};
 
+mod matrix;
 mod structures;
+
+pub use matrix::Matrix;
 
 /// The hint of a temperature difference (`T₂ − T₁`): shown in kelvin, never with the offset of
 /// a `°C`/`°F` working unit.
@@ -85,13 +88,15 @@ impl Vector {
     }
 }
 
-/// A worksheet value: one quantity, or a [`Vector`] of them.
+/// A worksheet value: one quantity, a vector or a matrix.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// One quantity.
     Scalar(Quantity),
     /// Several quantities of one dimension.
     Vector(Vector),
+    /// A rectangular grid of quantities of one dimension.
+    Matrix(Matrix),
 }
 
 impl Value {
@@ -99,31 +104,34 @@ impl Value {
     pub fn scalar(&self) -> Option<Quantity> {
         match self {
             Value::Scalar(q) => Some(*q),
-            Value::Vector(_) => None,
+            Value::Vector(_) | Value::Matrix(_) => None,
         }
     }
 
-    /// The dimension of the value (of every element of a vector).
+    /// The dimension shared by every element of the value.
     pub fn dim(&self) -> Dim {
         match self {
             Value::Scalar(q) => q.dim,
             Value::Vector(v) => v.dim,
+            Value::Matrix(m) => m.dim(),
         }
     }
 
-    /// The elements: one for a scalar.
+    /// The elements in order: one for a scalar, row by row for a matrix.
     pub fn quantities(&self) -> Vec<Quantity> {
         match self {
             Value::Scalar(q) => vec![*q],
             Value::Vector(v) => v.iter().collect(),
+            Value::Matrix(m) => m.iter().collect(),
         }
     }
 
-    /// The quantity of a scalar value, else [`CalcError::NotAScalar`].
+    /// The quantity of a scalar value.
     pub(crate) fn expect_scalar(&self) -> Result<Quantity, CalcError> {
         match self {
             Value::Scalar(q) => Ok(*q),
             Value::Vector(v) => Err(CalcError::NotAScalar { len: v.len() }),
+            Value::Matrix(_) => Err(CalcError::Structure("expected a scalar, found a matrix")),
         }
     }
 }
@@ -602,6 +610,11 @@ impl<'a> Ctx<'a> {
             }
             Expr::Bin(op, left, right) => {
                 let a = self.eval(left)?;
+                if *op == BinOp::Pow
+                    && let Value::Matrix(matrix) = &a
+                {
+                    return self.matrix_power(matrix, right);
+                }
                 let b = self.eval(right)?;
                 self.binary(*op, a, b)
             }
@@ -633,6 +646,9 @@ impl<'a> Ctx<'a> {
                 let mut all = Vec::new();
                 for item in items {
                     let value = self.eval(item)?;
+                    if matches!(value, Value::Matrix(_)) {
+                        return Err(CalcError::Structure("a vector cannot contain a matrix"));
+                    }
                     self.charge(all.len())?;
                     all.extend(value.quantities());
                     if all.len() > MAX_VALUES {
@@ -678,6 +694,9 @@ impl<'a> Ctx<'a> {
             }
             Expr::Index(base, index) => {
                 let base = self.eval(base)?;
+                if matches!(base, Value::Matrix(_)) {
+                    return Err(CalcError::Structure("matrix indexing is unsupported"));
+                }
                 let index = self.eval(index)?;
                 let items = base.quantities();
                 let pick = |i: Quantity| -> Result<Quantity, CalcError> {
@@ -692,6 +711,7 @@ impl<'a> Ctx<'a> {
                         let picked = v.iter().map(pick).collect::<Result<Vec<_>, _>>()?;
                         Ok(Value::Vector(Vector::from_quantities(&picked)?))
                     }
+                    Value::Matrix(_) => Err(CalcError::Structure("an index must be a number or a vector")),
                 }
             }
             Expr::Range(from, to) => {
@@ -758,6 +778,10 @@ impl<'a> Ctx<'a> {
         let kelvin = |x: f64| finite(x * scale + offset);
         Ok(match v {
             Value::Scalar(q) => Value::Scalar(Quantity { value: kelvin(q.value)?, dim, unc: q.unc.map(|u| finite(u * scale.abs())).transpose()? }),
+            Value::Matrix(m) => {
+                self.charge(m.values().len())?;
+                Value::Matrix(m.map_values(dim, |x| x * scale + offset)?)
+            }
             Value::Vector(v) => {
                 self.charge(v.len())?;
                 Value::Vector(Vector::from_quantities(
@@ -863,12 +887,13 @@ impl<'a> Ctx<'a> {
         Ok(Quantity::new(crate::quantity::finite(value)?, dim).into())
     }
 
-    /// `a op b`, element by element when either side is a vector (vectors must be as long).
+    /// `a op b`, with elementwise vector arithmetic and separate matrix operations.
     fn binary(&mut self, op: BinOp, a: Value, b: Value) -> Result<Value, CalcError> {
         let mode = self.scope.uncertainty;
         let apply = |x: Quantity, y: Quantity| binary_quantity(op, x, y, mode);
         let items: Vec<Quantity> = match (a, b) {
             (Value::Scalar(x), Value::Scalar(y)) => return Ok(apply(x, y)?.into()),
+            (a @ Value::Matrix(_), b) | (a, b @ Value::Matrix(_)) => return self.matrix_binary(op, &a, &b),
             (Value::Vector(u), Value::Scalar(y)) => {
                 self.charge(u.len())?;
                 u.iter().map(|x| apply(x, y)).collect::<Result<_, _>>()?
@@ -1239,6 +1264,7 @@ impl<'a> Ctx<'a> {
         };
         match (a, b) {
             (Value::Scalar(x), Value::Scalar(y)) => Ok(step(*x, *y)?.into()),
+            (Value::Matrix(_), _) | (_, Value::Matrix(_)) => Err(CalcError::Structure("this function takes scalars or vectors")),
             (Value::Vector(u), Value::Scalar(y)) => {
                 self.charge(u.len())?;
                 let items = u.iter().map(|x| step(x, *y)).collect::<Result<Vec<_>, _>>()?;
@@ -1334,6 +1360,7 @@ impl<'a> Ctx<'a> {
     fn map(&mut self, x: &Value, f: impl Fn(Quantity) -> Result<Quantity, CalcError>) -> Result<Value, CalcError> {
         match x {
             Value::Scalar(q) => Ok(f(*q)?.into()),
+            Value::Matrix(_) => Err(CalcError::Structure("this function takes a scalar or a vector")),
             Value::Vector(v) => {
                 self.charge(v.len())?;
                 let items = v.iter().map(f).collect::<Result<Vec<_>, _>>()?;
@@ -1347,6 +1374,7 @@ impl<'a> Ctx<'a> {
 fn negate(v: Value) -> Value {
     match v {
         Value::Scalar(q) => Value::Scalar(q.negate()),
+        Value::Matrix(m) => Value::Matrix(m.negate()),
         Value::Vector(mut v) => {
             v.values.iter_mut().for_each(|x| *x = -*x);
             Value::Vector(v)

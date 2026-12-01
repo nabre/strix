@@ -307,8 +307,7 @@ pub(crate) fn render_nodes(expr: &Expr, sub: &dyn Fn(&Expr) -> Option<String>) -
                 }
                 (Func::Matrix | Func::Det, [columns, cells @ ..]) if !cells.is_empty() => {
                     let per_row = columns.parse::<usize>().unwrap_or(1).max(1);
-                    let rows: Vec<String> = cells.chunks(per_row).map(|r| r.join("&")).collect();
-                    let matrix = format!("■({})", rows.join("@"));
+                    let matrix = matrix_text(cells, per_row);
                     if *func == Func::Det { format!("├|{matrix}|┤") } else { matrix }
                 }
                 // A coefficient stacks single operands only: `(n¦k)`, `((n + 1)¦k)`.
@@ -465,4 +464,10 @@ fn is_div(expr: &Expr) -> bool {
 
 fn is_product(expr: &Expr) -> bool {
     matches!(expr, Expr::Bin(BinOp::Mul | BinOp::Div, _, _) | Expr::Neg(_))
+}
+
+/// The linear equation spelling of cells in row order.
+pub(crate) fn matrix_text(cells: &[String], cols: usize) -> String {
+    let rows: Vec<_> = cells.chunks(cols.max(1)).map(|row| row.join("&")).collect();
+    format!("■({})", rows.join("@"))
 }

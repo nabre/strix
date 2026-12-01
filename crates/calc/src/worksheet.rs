@@ -1010,6 +1010,7 @@ impl Worksheet {
                 let numbers = slice(p2).iter().filter(|t| matches!(t.tok, Tok::Num(_))).count();
                 let named = |r: &std::ops::Range<usize>| matches!(slice(r), [Token { tok: Tok::Ident(_), .. }]);
                 numbers >= 2
+                    && stale_matrix(slice(p2)) == 0
                     && ((named(p0) && self.developed(slice(p1), end(p1)).is_some()) || (named(p1) && self.developed(slice(p0), end(p0)).is_some()))
             }
             _ => false,
@@ -1071,17 +1072,25 @@ impl Worksheet {
                 // `L = 4.5 m`, `x^2 + x = 6`, `x^2 + x·1 m = A`: a number or a parameter after `=`
                 // with an unknown before it makes an equation; with every name known it is a
                 // result to refresh, and units alone (`a = m/s^2`) ask for a display unit.
-                let pure_display_unit = !starts_with_number(last)
-                    && !last.is_empty()
-                    && requested_unit(last, len).ok().flatten().is_some_and(|u| written_unit(&u, 0))
-                    && {
+                let reciprocal = matches!(last, [Token { tok: Tok::Num(n), .. }, Token { tok: Tok::Slash, .. }, ..] if *n == 1.0);
+                let starts_with_value = starts_with_number(last) && !reciprocal;
+                let pure_display_unit =
+                    !starts_with_value && !last.is_empty() && requested_unit(last, len).ok().flatten().is_some_and(|u| written_unit(&u, 0)) && {
                         let end0 = parts.first().and_then(|r| tokens.get(r.end)).map_or(len, |t| t.pos);
                         self.parse_expr(part(0), end0).ok().is_some_and(|l| self.unknowns(&l, &Expr::Num(0.0)).is_empty())
                     };
                 let reads_parameter = !pure_display_unit
                     && last.iter().any(|t| matches!(&t.tok, Tok::Ident(n) if self.scope.get(n).is_some() || self.scope.function(n).is_some()));
-                if (starts_with_number(last) || reads_parameter) && self.has_unknown(part(0), last, len) {
-                    return self.solve(text, tokens, &parts, false, tail, len, extra, full_label);
+                if starts_with_value || reads_parameter {
+                    // For a formatted matrix, any trailing names are its display unit.
+                    let has_unknown = if stale_matrix(last) > 0 {
+                        self.parse_expr(part(0), len).is_ok_and(|l| !self.unknowns(&l, &Expr::Num(0.0)).is_empty())
+                    } else {
+                        self.has_unknown(part(0), last, len)
+                    };
+                    if has_unknown {
+                        return self.solve(text, tokens, &parts, false, tail, len, extra, full_label);
+                    }
                 }
                 match equals.first() {
                     Some(&eq) => self.evaluation(text, tokens, eq, len),
@@ -1584,7 +1593,7 @@ impl Worksheet {
                 Expr::Name(n) => unit_name(n),
                 Expr::Neg(a) => walk(a, unit_name),
                 Expr::Bin(_, a, b) => walk(a, unit_name) && walk(b, unit_name),
-                Expr::Vector(items) => items.iter().all(|i| walk(i, unit_name)),
+                Expr::Vector(items) | Expr::Call(Func::Matrix, items) => items.iter().all(|i| walk(i, unit_name)),
                 _ => false,
             }
         }
@@ -1607,8 +1616,18 @@ impl Worksheet {
     fn unknowns(&self, lhs: &Expr, rhs: &Expr) -> Vec<String> {
         let defined = |n: &str| self.scope.get(n).is_some();
         let mut names = Vec::new();
-        free_names_where(lhs, &defined, &mut names);
-        free_names_where(rhs, &defined, &mut names);
+        for side in [lhs, rhs] {
+            // The T of a literal or named matrix's transpose is an operator.
+            let names_in = match side {
+                Expr::Bin(BinOp::Pow, base, exponent) if matches!(exponent.as_ref(), Expr::Name(n) if n == "T") => match base.as_ref() {
+                    Expr::Call(Func::Matrix, _) => base,
+                    Expr::Name(n) if matches!(self.scope.get(n), Some(Value::Matrix(_))) => base,
+                    _ => side,
+                },
+                _ => side,
+            };
+            free_names_where(names_in, &defined, &mut names);
+        }
         let alone = |n: &str| [lhs, rhs].iter().any(|e| matches!(e, Expr::Name(m) if m == n));
         names.retain(|n| {
             // A function's name alone on a side is a name like any other (`det = a·d − b·c`),
@@ -2191,7 +2210,7 @@ impl Worksheet {
             };
             let dom_ok = match &v {
                 Value::Scalar(q) => self.scope.constraints_for(x).chain(extra.iter().filter(|c| c.var == x)).all(|c| c.accepts(*q).unwrap_or(false)),
-                Value::Vector(_) => true,
+                Value::Vector(_) | Value::Matrix(_) => true,
             };
             if eq_ok && dom_ok {
                 return (Ok(v), solution);
@@ -2231,7 +2250,7 @@ impl Worksheet {
         // Our own working after `=` (read back from a document, perhaps from older data) asks
         // for nothing more: it has two quantities or more, where a stale result has one number.
         let numbers = rhs.iter().filter(|t| matches!(t.tok, Tok::Num(_))).count();
-        let ours = developed.is_some() && numbers >= 2;
+        let ours = developed.is_some() && numbers >= 2 && stale_matrix(rhs) == 0;
         let rhs = if ours { &[][..] } else { rhs };
         if left.is_empty() || !units_only(rhs) {
             return RegionResult::not_calc();
@@ -2320,7 +2339,7 @@ impl Worksheet {
                 let rhs = tokens.get(body_end.saturating_add(1)..).unwrap_or_default();
                 // Our own working after `=` (`A := 3 m·50 cm = 3 m·0.5 m`) asks for nothing more.
                 let numbers = rhs.iter().filter(|t| matches!(t.tok, Tok::Num(_))).count();
-                let rhs = if developed.is_some() && numbers >= 2 { &[][..] } else { rhs };
+                let rhs = if developed.is_some() && numbers >= 2 && stale_matrix(rhs) == 0 { &[][..] } else { rhs };
                 let (value, display, error) = self.show(left_text, body, eq_token.pos, rhs, len);
                 // With steps: the values substituted (in one unit per kind), then the result.
                 let worked = match (&value, self.opts.steps && error.is_none()) {
@@ -2670,10 +2689,14 @@ pub(crate) fn positions(tokens: &[Token], pred: impl Fn(&Tok) -> bool) -> Vec<us
 const SHOWN_ALL: usize = 10;
 const SHOWN_HEAD: usize = 8;
 
-/// The numbers of `v` (already scaled to the display unit) as text: `12.5` or `[1; 2; 3]`.
+/// The numbers of `v` scaled to its display unit.
 fn numbers_text(v: &Value, scale: f64, opts: &Options) -> String {
     match v {
         Value::Scalar(q) => crate::uncertainty::format_measurement(q.value * scale, q.unc.map(|u| u * scale.abs()), opts),
+        Value::Matrix(m) => {
+            let cells: Vec<_> = m.values().iter().map(|&x| format_number(x * scale, opts)).collect();
+            crate::format::matrix_text(&cells, m.cols())
+        }
         Value::Vector(vec) => {
             let n = vec.len();
             let shown: Vec<String> = vec
@@ -2721,6 +2744,9 @@ pub(crate) fn in_unit_text_as(v: &Value, u: Quantity, unit_text: &str, opts: &Op
         let shifted = |x: f64| finite(x - offset);
         let v = match v {
             Value::Scalar(q) => Value::Scalar(Quantity { value: shifted(q.value)?, ..*q }),
+            Value::Matrix(m) => {
+                Value::Matrix(crate::Matrix::new(m.rows(), m.cols(), m.values().iter().map(|&x| shifted(x)).collect::<Result<_, _>>()?, m.dim())?)
+            }
             Value::Vector(vec) => Value::Vector(crate::Vector {
                 values: vec.values.iter().map(|&x| shifted(x)).collect::<Result<_, _>>()?,
                 uncertainties: vec.uncertainties.clone(),
@@ -2808,9 +2834,9 @@ fn is_call(tokens: &[Token]) -> bool {
 }
 
 /// True when the text after `=` can be a number and a unit: every name in it is a unit. A
-/// leading `[…]` is a stale vector result.
+/// leading vector or numeric matrix is a stale result.
 fn units_only(rhs: &[Token]) -> bool {
-    rhs.get(stale_vector(rhs)..).unwrap_or_default().iter().all(|t| match &t.tok {
+    rhs.get(stale_vector(rhs).max(stale_matrix(rhs))..).unwrap_or_default().iter().all(|t| match &t.tok {
         Tok::Ident(name) => unit(name).is_some(),
         Tok::Sqrt
         | Tok::Bang
@@ -2841,7 +2867,7 @@ fn units_only(rhs: &[Token]) -> bool {
     })
 }
 
-/// The unit expression after `=`, skipping a stale result in front of it: a vector `[…]`, an
+/// The unit expression after `=`, skipping a stale result in front of it: a vector or matrix, an
 /// optional sign and number, optionally in our scientific form (`1.2·10^9`, `1.2·10^-5`,
 /// `1.2·10^(-5)`), or `⚠`. A number
 /// directly followed by `/` is part of the unit (`= 1/s`).
@@ -2853,9 +2879,9 @@ fn requested_unit(rhs: &[Token], len: usize) -> Result<Option<Expr>, CalcError> 
 /// Where the unit of [`requested_unit`] starts in `rhs`, after any stale result.
 fn unit_start(rhs: &[Token]) -> usize {
     let tok = |i: usize| rhs.get(i).map(|t| &t.tok);
-    let mut start = stale_vector(rhs);
+    let mut start = stale_vector(rhs).max(stale_matrix(rhs));
     if start > 0 {
-        // A stale vector result: the unit follows it.
+        // A stale grid or vector result: the unit follows it.
     } else if matches!(tok(0), Some(Tok::Warn)) {
         start = 1;
     } else {
@@ -2924,13 +2950,34 @@ fn stale_vector(rhs: &[Token]) -> usize {
     rhs.iter().position(|t| t.tok == Tok::RBracket).map_or(0, |i| i + 1)
 }
 
+/// A matrix result starts with `■(` and has only formatted numbers as cells.
+fn stale_matrix(rhs: &[Token]) -> usize {
+    let tok = |i: usize| rhs.get(i).map(|t| &t.tok);
+    if !matches!((tok(0), tok(1)), (Some(Tok::Matrix), Some(Tok::LParen))) {
+        return 0;
+    }
+    let mut i = 2;
+    loop {
+        i += usize::from(matches!(tok(i), Some(Tok::Minus | Tok::Plus)));
+        if !matches!(tok(i), Some(Tok::Num(_))) {
+            return 0;
+        }
+        i = power_of_ten(rhs, i + 1);
+        match tok(i) {
+            Some(Tok::RParen) => return i + 1,
+            Some(Tok::Amp | Tok::At) => i += 1,
+            _ => return 0,
+        }
+    }
+}
+
 /// True when the tokens start with a number (optionally signed, or in brackets as a built-up
 /// fraction writes it: `(12 kN)/m`) or a vector: `4.5 m`, `-3`.
 fn starts_with_number(tokens: &[Token]) -> bool {
     let open = tokens.iter().take_while(|t| t.tok == Tok::LParen).count();
     let tokens = tokens.get(open..).unwrap_or_default();
     let skip = usize::from(matches!(tokens.first().map(|t| &t.tok), Some(Tok::Minus | Tok::Plus)));
-    matches!(tokens.get(skip).map(|t| &t.tok), Some(Tok::Num(_) | Tok::LBracket))
+    matches!(tokens.get(skip).map(|t| &t.tok), Some(Tok::Num(_) | Tok::LBracket)) || tokens.get(skip..).is_some_and(|ts| stale_matrix(ts) > 0)
 }
 
 /// True when `expr` calls a user function (one [`inline_calls`] could not open).
@@ -2976,9 +3023,14 @@ fn cancels(a: &Value, b: &Value, lhs: &Expr, rhs: &Expr, scope: &Scope) -> bool 
 }
 
 fn agree(a: &Value, b: &Value, opts: &Options) -> Result<(), CalcError> {
+    let same_shape = match (a, b) {
+        (Value::Matrix(a), Value::Matrix(b)) => (a.rows(), a.cols()) == (b.rows(), b.cols()),
+        (Value::Matrix(_), _) | (_, Value::Matrix(_)) => false,
+        _ => true,
+    };
     let (qa, qb) = (a.quantities(), b.quantities());
     let close = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1e-300);
-    if a.dim() == b.dim() && qa.len() == qb.len() && qa.iter().zip(&qb).all(|(x, y)| close(x.value, y.value)) {
+    if same_shape && a.dim() == b.dim() && qa.len() == qb.len() && qa.iter().zip(&qb).all(|(x, y)| close(x.value, y.value)) {
         return Ok(());
     }
     Err(CalcError::NotEqual { left: format_value(a, opts), right: format_value(b, opts) })
