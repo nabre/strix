@@ -6,7 +6,7 @@
 //! where it is listed; sub-questions are indented under their question. Under its row a question
 //! has what its type uses and nothing else (`sections`): first a line saying what the student
 //! does and what the corrected copy shows, then headed sections (the result and its format, the
-//! answer space, the correct options or answer, the drawing, the pairs) whose labels and boxes
+//! answer space, the correct options or answer, the drawing, the pairs, the items) whose labels and boxes
 //! have the same widths everywhere, so they line up. Shown or hidden with a click on the row and
 //! opened for the question the cursor moves into; through `exercise.questions`,
 //! `exercise.questionMode` and `exercise.questionPoints`. It follows the cursor: outside the
@@ -31,7 +31,7 @@ fn shown(v: f64) -> String {
 }
 
 /// Question types offered (`exercise.questionMode`), with their names.
-pub(crate) const QUESTION_MODES: [(&str, &str); 8] = [
+pub(crate) const QUESTION_MODES: [(&str, &str); 9] = [
     ("open", "Open Answer"),
     ("choice", "Multiple Choice"),
     ("trueFalse", "True or False"),
@@ -40,6 +40,7 @@ pub(crate) const QUESTION_MODES: [(&str, &str); 8] = [
     ("worked", "Worked Example"),
     ("cloze", "Inline Completion"),
     ("matching", "Matching"),
+    ("ordering", "Ordering"),
 ];
 
 /// The type a question reports, a true or false question told from a multiple choice.
@@ -212,6 +213,9 @@ fn mode_help(mode: &str, squared: bool) -> &'static str {
             "The student writes the hidden words on the lines in the text: type [[word]] in the question, or select words and use Exercise › Hide Words."
         }
         "matching" => "The student matches each item on the left with one on the right; the corrected copy shows the pairs.",
+        "ordering" => {
+            "The student writes each item's position in the box in front of it, the items shuffled; the corrected copy writes the right positions. Write the items here in the right order."
+        }
         _ => "The student writes the answer in the space under the question; the corrected copy shows the answer you write there.",
     }
 }
@@ -383,6 +387,7 @@ fn sections(mode: &str) -> &'static [&'static str] {
         "trueFalseOptions" => &["Correct Answer", "Options"],
         "drawing" => &["Drawing", "Answer Space"],
         "matching" => &["Pairs"],
+        "ordering" => &["Items"],
         "cloze" => &[],
         // An open answer, a worked example.
         _ => &["Answer Space"],
@@ -418,8 +423,174 @@ fn details(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, mode: &
                     set(app, json!({"pairs": pairs}));
                 }
             }
+            "Items" => items_settings(app, ui, ex, k, q, &set),
             _ => {}
         }
+    }
+}
+
+/// The most items an ordering question has (the engine clips there too: one letter each).
+const MAX_ITEMS: usize = 26;
+
+/// What a change in the Items section does to an ordering question's items (pure, tested).
+#[derive(Clone, Debug, PartialEq)]
+enum ItemEdit {
+    Add(String),
+    Remove(usize),
+    Up(usize),
+    Down(usize),
+    Rename(usize, String),
+}
+
+/// `items` after `edit`, in the right order; `None` when it changes nothing (an index out of
+/// range, a move past either end, an empty item added).
+fn edited_items(items: &[String], edit: &ItemEdit) -> Option<Vec<String>> {
+    let mut next = items.to_vec();
+    match edit {
+        ItemEdit::Add(text) => {
+            let text = text.trim();
+            if text.is_empty() || next.len() >= MAX_ITEMS {
+                return None;
+            }
+            next.push(text.to_string());
+        }
+        ItemEdit::Remove(j) => {
+            if *j >= next.len() {
+                return None;
+            }
+            next.remove(*j);
+        }
+        ItemEdit::Up(j) => {
+            if *j == 0 || *j >= next.len() {
+                return None;
+            }
+            next.swap(*j - 1, *j);
+        }
+        ItemEdit::Down(j) => {
+            if j.saturating_add(1) >= next.len() {
+                return None;
+            }
+            next.swap(*j, *j + 1);
+        }
+        ItemEdit::Rename(j, text) => {
+            let slot = next.get_mut(*j)?;
+            let text = text.trim();
+            if slot == text {
+                return None;
+            }
+            // Emptied, the item goes: the engine leaves empty items out anyway.
+            if text.is_empty() {
+                next.remove(*j);
+            } else {
+                *slot = text.to_string();
+            }
+        }
+    }
+    Some(next)
+}
+
+/// The width of an item's number.
+const NUMBER_W: f32 = 22.0;
+/// What an item's three buttons (up, down, remove) are taken to need before they are measured.
+const SIGNS_W: f32 = 96.0;
+
+/// Where the width an item's three buttons took is kept, for the boxes of the next frame.
+fn signs_w_id() -> egui::Id {
+    egui::Id::unique("exercise_ordering_signs_w")
+}
+
+/// The width of an item's box in a section `avail` points wide (pure, tested): what its number
+/// and its buttons, `signs` wide, leave, the same for every item so the boxes line up; never
+/// narrower than [`MIN_ITEM_W`].
+fn item_box_w(avail: f32, signs: f32, spacing: f32) -> f32 {
+    if !avail.is_finite() || !signs.is_finite() {
+        return FIELD_W;
+    }
+    (avail - NUMBER_W - signs - 2.0 * spacing).max(MIN_ITEM_W)
+}
+
+/// The narrowest an item's box gets in a narrow pane.
+const MIN_ITEM_W: f32 = 36.0;
+
+/// A small button drawn with a sign, named for screen readers by `name` (its tooltip too).
+fn sign_button(ui: &mut Ui, enabled: bool, sign: &str, name: &str) -> egui::Response {
+    let r = ui.add_enabled(enabled, egui::Button::new(sign).small());
+    let r = r.on_hover_text(name).on_disabled_hover_text(name);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    r
+}
+
+/// An ordering question: its items in the right order, each renamed in its box, moved up or down
+/// or removed; a new one written and added at the end.
+fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, set: &dyn Fn(&mut WordApp, Value)) {
+    sub(ui, tl!("Items"));
+    let items: Vec<String> =
+        q["items"].as_array().map(|a| a.iter().map(|v| v.as_str().unwrap_or_default().to_string()).collect()).unwrap_or_default();
+    if items.is_empty() {
+        crate::pane_kit::note(ui, tl!("No item yet: write the first one below."));
+    }
+    let mut edit = None;
+    let n = items.len().min(MAX_ITEMS);
+    let signs = ui.data(|d| d.get_temp::<f32>(signs_w_id())).unwrap_or(SIGNS_W);
+    let w = item_box_w(ui.available_width(), signs, ui.spacing().item_spacing.x);
+    let row_h = ui.spacing().interact_size.y;
+    for (j, item) in items.iter().enumerate().take(MAX_ITEMS) {
+        ui.horizontal(|ui| {
+            let near = crate::rtl::row_layout(ui, egui::Align::Center);
+            let number = ui.allocate_ui_with_layout(egui::vec2(NUMBER_W, row_h), near, |ui| {
+                ui.set_min_width(NUMBER_W);
+                ui.label(RichText::new(format!("{}.", j + 1)).monospace()).id
+            });
+            let typed = ui.allocate_ui_with_layout(egui::vec2(w, row_h), near, |ui| {
+                ui.set_width(w);
+                draft_box(ui, ("exercise_ordering_item", ex, k, j), number.inner, item, true, false)
+            });
+            if let Some(text) = typed.inner {
+                edit = Some(ItemEdit::Rename(j, text));
+            }
+            let up = sign_button(ui, j > 0, "▲", tl!("Move Up"));
+            let down = sign_button(ui, j + 1 < n, "▼", tl!("Move Down"));
+            let remove = sign_button(ui, true, "×", tl!("Remove Item"));
+            // The buttons' width as drawn, for the boxes of the next frame.
+            let drawn = up.rect.union(down.rect).union(remove.rect).width();
+            if j == 0 && drawn.is_finite() && (drawn - signs).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(signs_w_id(), drawn));
+                ui.ctx().request_repaint();
+            }
+            if up.clicked() {
+                edit = Some(ItemEdit::Up(j));
+            }
+            if down.clicked() {
+                edit = Some(ItemEdit::Down(j));
+            }
+            if remove.clicked() {
+                edit = Some(ItemEdit::Remove(j));
+            }
+        });
+    }
+    // The new item's text stays while the box is left for Add Item.
+    let draft_id = egui::Id::unique(("exercise_ordering_new", ex, k));
+    let mut draft = ui.data(|d| d.get_temp::<String>(draft_id)).unwrap_or_default();
+    let room = n < MAX_ITEMS;
+    let mut add = false;
+    form(ui, ("exercise_ordering_form", ex, k), |ui| {
+        let label = form_label(ui, tl!("New Item"));
+        let r = field_cell(ui, |ui, w| ui.add_enabled(room, egui::TextEdit::singleline(&mut draft).desired_width(w)).labelled_by(label));
+        if r.changed() {
+            ui.data_mut(|d| d.insert_temp(draft_id, draft.clone()));
+        }
+        add |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.end_row();
+    });
+    let can_add = room && !draft.trim().is_empty();
+    let r = ui.add_enabled(can_add, egui::Button::new(tl!("Add Item")).small());
+    add |= r.on_hover_text(tl!("Add the item written above at the end of the list")).clicked();
+    if add && can_add {
+        edit = Some(ItemEdit::Add(draft.clone()));
+        ui.data_mut(|d| d.remove::<String>(draft_id));
+    }
+    if let Some(next) = edit.and_then(|e| edited_items(&items, &e)) {
+        set(app, json!({"items": next}));
     }
 }
 
@@ -785,6 +956,144 @@ mod tests {
         assert_eq!(super::pair_of("no pair here"), None);
     }
 
+    /// The Items section's changes, as the items they send: adding, removing, moving and renaming
+    /// an item, and nothing sent for a change that changes nothing.
+    #[test]
+    fn item_edits_change_the_items_in_order() {
+        use super::{ItemEdit, edited_items};
+        let items: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        let ok = |e: ItemEdit| edited_items(&items, &e).map(|v| v.join(","));
+        assert_eq!(ok(ItemEdit::Add(" D ".into())).as_deref(), Some("A,B,C,D"));
+        assert_eq!(ok(ItemEdit::Add("  ".into())), None);
+        assert_eq!(ok(ItemEdit::Remove(1)).as_deref(), Some("A,C"));
+        assert_eq!(ok(ItemEdit::Remove(3)), None);
+        assert_eq!(ok(ItemEdit::Up(2)).as_deref(), Some("A,C,B"));
+        assert_eq!(ok(ItemEdit::Up(0)), None);
+        assert_eq!(ok(ItemEdit::Down(0)).as_deref(), Some("B,A,C"));
+        assert_eq!(ok(ItemEdit::Down(2)), None);
+        assert_eq!(ok(ItemEdit::Down(usize::MAX)), None);
+        assert_eq!(ok(ItemEdit::Rename(1, "Bee".into())).as_deref(), Some("A,Bee,C"));
+        assert_eq!(ok(ItemEdit::Rename(1, " B ".into())), None);
+        assert_eq!(ok(ItemEdit::Rename(1, "".into())).as_deref(), Some("A,C"), "an emptied item goes");
+        assert_eq!(ok(ItemEdit::Rename(9, "X".into())), None);
+        let full: Vec<String> = (0..super::MAX_ITEMS).map(|i| i.to_string()).collect();
+        assert_eq!(edited_items(&full, &ItemEdit::Add("more".into())), None, "at most 26 items");
+        // The boxes: what the number and the buttons leave, never too narrow to type in.
+        assert_eq!(super::item_box_w(200.0, 90.0, 8.0), 200.0 - super::NUMBER_W - 90.0 - 16.0);
+        assert_eq!(super::item_box_w(60.0, 90.0, 8.0), super::MIN_ITEM_W);
+        assert_eq!(super::item_box_w(f32::NAN, 90.0, 8.0), super::FIELD_W);
+    }
+
+    fn quiz_pane(question: Value) -> egui_kittest::Harness<'static, WordApp> {
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Intro")), crate::Services::default());
+        app.run("exercise.insert", json!({"kind": "open", "questions": [question]})).unwrap();
+        let mut fonts = false;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(600.0, 900.0)).build_ui_state(
+            move |ui, app: &mut WordApp| {
+                if fonts {
+                    super::pane(app, ui);
+                } else {
+                    crate::theme::install_fonts(ui.ctx());
+                    fonts = true;
+                }
+            },
+            app,
+        );
+        h.run_steps(3);
+        h
+    }
+
+    fn quiz_question(h: &mut egui_kittest::Harness<'_, WordApp>) -> Value {
+        h.state_mut().session.run("exercise.questions", &json!({"exercise": 1})).unwrap()["questions"][0].clone()
+    }
+
+    /// An ordering question's items, in a narrow pane too: every box and button stays inside it,
+    /// and the items' boxes start and end at the same place.
+    #[test]
+    fn ordering_items_stay_inside_a_narrow_pane() {
+        use egui::accesskit::Role;
+        for width in [200.0_f32, 260.0, 600.0] {
+            let mut h = quiz_pane(json!({"text": "Order the steps", "type": "ordering", "items": ["Profase", "Metafase", "Anafase"]}));
+            h.set_size(egui::vec2(width, 600.0));
+            h.ctx.data_mut(|d| d.insert_temp(super::open_id(1, 0), true));
+            h.run_steps(4);
+            assert_eq!(h.query_all_by_label(tl!("Remove Item")).count(), 3, "{width}: the items are shown");
+            let mut boxes = Vec::new();
+            for role in [Role::Button, Role::TextInput] {
+                for node in h.query_all_by_role(role) {
+                    let r = node.rect();
+                    assert!(r.right() <= width + 0.5, "{width}: {role:?} {:?} ends at {} past the pane", node.accesskit_node().label(), r.right());
+                    if role == Role::TextInput && ["1.", "2.", "3."].contains(&node.accesskit_node().label().unwrap_or_default().as_str()) {
+                        boxes.push(r);
+                    }
+                }
+            }
+            assert_eq!(boxes.len(), 3, "{width}");
+            for b in &boxes {
+                assert!((b.left() - boxes[0].left()).abs() < 0.5 && (b.right() - boxes[0].right()).abs() < 0.5, "{width}: {boxes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn question_type_menu_converts_a_quiz_question_to_ordering() {
+        let mut h = quiz_pane(json!({"text": "Order the steps"}));
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &format!("{}: {}", tl!("Question Type"), tl!("Open Answer"))).click();
+        h.run_steps(3);
+        h.get_by_label(tl!("Ordering")).click();
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["type"], "ordering");
+    }
+
+    #[test]
+    fn question_settings_edit_ordering_items_in_the_answer_order() {
+        use egui::accesskit::Role;
+
+        crate::i18n::pseudo::set(true);
+        let mut h = quiz_pane(json!({"text": "Order the steps", "type": "ordering", "items": ["First", "Second"]}));
+        // Exercise insertion can leave the cursor after the question. Open its settings by its row.
+        if h.query_by_role_and_label(Role::TextInput, tl!("New Item")).is_none() {
+            h.get_by_label("Order the steps").click();
+            h.run_steps(3);
+        }
+        assert!(h.query_by_label(&tl!("Items").to_uppercase()).is_some());
+        assert!(h.query_by_label(tl!(super::mode_help("ordering", true))).is_some());
+        assert!(h.get_by_label(tl!("Add Item")).accesskit_node().is_disabled());
+        assert!(h.query_all_by_label(tl!("Move Up")).next().unwrap().accesskit_node().is_disabled());
+        assert!(h.query_all_by_label(tl!("Move Down")).last().unwrap().accesskit_node().is_disabled());
+
+        h.get_by_role_and_label(Role::TextInput, tl!("New Item")).click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, tl!("New Item")).type_text("Third");
+        h.run_steps(3);
+        h.get_by_label(tl!("Add Item")).click();
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["items"], json!(["First", "Second", "Third"]));
+
+        h.query_all_by_label(tl!("Move Up")).nth(2).unwrap().click();
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["items"], json!(["First", "Third", "Second"]));
+
+        h.query_all_by_label(tl!("Move Down")).next().unwrap().click();
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["items"], json!(["Third", "First", "Second"]));
+
+        h.get_by_role_and_label(Role::TextInput, "2.").click();
+        h.run_steps(3);
+        h.key_press(egui::Key::End);
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, "2.").type_text(" again");
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["items"], json!(["Third", "First again", "Second"]));
+
+        h.query_all_by_label(tl!("Remove Item")).next().unwrap().click();
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["items"], json!(["First again", "Second"]));
+        crate::i18n::pseudo::set(false);
+    }
+
     /// A quiz question's row: a click on its text shows and hides what is under it; its own
     /// settings on the row (the points, the type) are set there, and using them neither goes to
     /// the row nor is lost to it.
@@ -857,6 +1166,7 @@ mod tests {
         // Found in review: True and False written as options of their own shuffle and take notes.
         assert_eq!(super::sections("trueFalseOptions"), ["Correct Answer", "Options"]);
         assert_eq!(super::sections("matching"), ["Pairs"]);
+        assert_eq!(super::sections("ordering"), ["Items"]);
         assert!(super::sections("cloze").is_empty());
         assert_eq!(super::sections("problem"), ["Result"]);
         let helps: Vec<&str> = super::QUESTION_MODES.iter().map(|(id, _)| super::mode_help(id, true)).collect();
