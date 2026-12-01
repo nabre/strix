@@ -115,9 +115,76 @@ fn variant_names(s: &Session) -> Vec<String> {
     out
 }
 
-/// Takes every summary out of `s` (the selection moves with the text around it).
-fn remove_all(s: &mut Session) -> bool {
+/// Splits paragraph `i` of the body at `off` (a char boundary its own [`Paragraph::split_off`]
+/// checks): the second half becomes the next paragraph, the selection moving with its text.
+fn split(s: &mut Session, i: usize, off: usize) -> Option<Paragraph> {
+    let block = s.doc.body.get_mut(i)?;
+    let Block::Para(p) = Arc::make_mut(block) else { return None };
+    let tail = p.split_off(off).ok()?;
+    p.touch();
+    for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
+        if pos.story != StoryRef::Body {
+            continue;
+        }
+        let Some(top) = pos.path.0.first().map(|&t| t as usize) else { continue };
+        if top > i {
+            if let Some(t) = pos.path.0.first_mut() {
+                *t = u32::try_from(top.saturating_add(1)).unwrap_or(u32::MAX);
+            }
+        } else if top == i && pos.path.0.len() == 1 && pos.off >= off {
+            pos.path = super::body_path(i + 1);
+            pos.off -= off;
+        }
+    }
+    Some(tail)
+}
+
+/// What isn't the summary's goes out of its paragraphs: what follows its end marker in the closing
+/// paragraph (a paragraph joined to it with Backspace, another control's end marker) and what
+/// comes before its start marker in the heading become paragraphs of their own, so taking the
+/// summary away, moving it or hiding it touches nothing else. Whether anything moved.
+fn detach(s: &mut Session) -> bool {
+    let ranges: Vec<(usize, usize, usize, usize)> = s
+        .doc
+        .control_ranges(StoryRef::Body)
+        .into_iter()
+        .filter(|r| r.control.tag == TAG_VARIANT_SUMMARY && r.start.path.0.len() == 1 && r.end.path.0.len() == 1)
+        .filter_map(|r| Some((*r.start.path.0.first()? as usize, r.start.off, *r.end.path.0.first()? as usize, r.end.off)))
+        .collect();
     let mut changed = false;
+    // From the last, so the paragraphs put in leave the earlier summaries where they are.
+    for (from, start, to, end) in ranges.into_iter().rev() {
+        let cut = end.saturating_add(OBJ.len_utf8());
+        if s.doc.body.get(to).and_then(|b| b.as_para()).is_some_and(|p| cut < p.text.len())
+            && let Some(mut tail) = split(s, to, cut)
+        {
+            // Its paragraph mark as its own text, not as the summary's (hidden in the students' copy).
+            tail.mark.hidden = tail.runs.last().and_then(|r| r.props.hidden);
+            tail.touch();
+            s.doc.body.insert((to + 1).min(s.doc.body.len()), para_block(tail));
+            changed = true;
+        }
+        if start > 0
+            && let Some(tail) = split(s, from, start)
+        {
+            // The heading as Strix makes it, its control kept; the text before it keeps its paragraph.
+            let ctl = opener(&tail).unwrap_or_else(new_control);
+            let heading = para(STYLE_HEADING, heading(doc_words(s)), vec![ctl], 0, None);
+            s.doc.body.insert((from + 1).min(s.doc.body.len()), para_block(heading));
+            changed = true;
+        }
+    }
+    if changed {
+        s.touch();
+        s.clamp_selection();
+    }
+    changed
+}
+
+/// Takes every summary out of `s` (the selection moves with the text around it); what isn't the
+/// summary's stays ([`detach`]).
+fn remove_all(s: &mut Session) -> bool {
+    let mut changed = detach(s);
     for (from, to) in blocks(s).into_iter().rev() {
         if from <= to && s.doc.body.get(from..=to).is_some() {
             s.doc.body.drain(from..=to);
@@ -303,9 +370,9 @@ fn place(s: &mut Session, on: bool) -> bool {
     if !on {
         return remove_all(s);
     }
-    let mut changed = false;
+    let mut changed = detach(s);
     // Those not where the summary goes (or not as Strix makes them), from the last.
-    let Some(at) = anchor(s, &scan(s)).map(|a| a + 1) else { return remove_all(s) };
+    let Some(at) = anchor(s, &scan(s)).map(|a| a + 1) else { return remove_all(s) | changed };
     let stale: Vec<(usize, usize)> = blocks(s).into_iter().filter(|&b| b != (at, at + 2) || !well_formed(s, b)).collect();
     for (from, to) in stale.into_iter().rev() {
         if from <= to && s.doc.body.get(from..=to).is_some() {
@@ -646,6 +713,58 @@ mod tests {
         run(&mut s, "select.text", json!({"text": title}));
         assert!(s.run("text.insert", &json!({"text": "X"})).is_err());
         assert_eq!(grid(&s), before);
+    }
+
+    /// The text of the paragraph after the summary's closing paragraph, joined to it with
+    /// Backspace, is the user's, not the summary's.
+    fn note_joined_to_the_summary(s: &mut Session) -> usize {
+        let (_, to) = blocks(s)[0];
+        s.sel = crate::Selection::caret(wordcraft_doc::Pos::new(StoryRef::Body, super::super::body_path(to + 1), 0));
+        run(s, "text.insert", json!({"text": "Nota del docente"}));
+        s.sel = crate::Selection::caret(wordcraft_doc::Pos::new(StoryRef::Body, super::super::body_path(to + 1), 0));
+        run(s, "text.backspace", json!({}));
+        let joined = s.doc.body.get(to).and_then(|b| b.as_para()).map(super::super::plain).unwrap_or_default();
+        assert_eq!(joined, "Nota del docente", "the note is in the summary's closing paragraph, after its end marker");
+        to
+    }
+
+    fn has_note(s: &Session) -> bool {
+        s.doc.body.iter().filter_map(|b| b.as_para()).any(|p| super::super::plain(p) == "Nota del docente")
+    }
+
+    /// From review, blocker 1: a note joined to the summary's closing paragraph went with the
+    /// summary when it was turned off, and was hidden with it. It stays, shown, and the caret with it.
+    #[test]
+    fn a_note_joined_to_the_summary_stays() {
+        let mut s = test();
+        run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        let to = note_joined_to_the_summary(&mut s);
+        // The students' copy hides the summary, not the note.
+        run(&mut s, "exercise.show", json!({"solution": false}));
+        assert!(hidden(tables(&s)[0]));
+        let note = s.doc.body.iter().filter_map(|b| b.as_para()).find(|p| super::super::plain(p) == "Nota del docente").unwrap();
+        assert!(note.runs.iter().all(|r| r.props.hidden != Some(true)) && note.mark.hidden != Some(true), "the note is shown");
+        assert_eq!(blocks(&s), [(to - 2, to)], "the summary's own paragraphs alone");
+        run(&mut s, "exercise.show", json!({"solution": true}));
+        run(&mut s, "select.text", json!({"text": "Nota del docente"}));
+        run(&mut s, "exercise.variantSummary", json!({"on": false}));
+        assert!(blocks(&s).is_empty());
+        assert!(has_note(&s), "the note outlived the summary");
+        assert_eq!(s.selected_text(), "Nota del docente", "the selection stayed on it");
+        // Turned off right after joining (no update in between): the note stays too.
+        let mut s = test();
+        run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        note_joined_to_the_summary(&mut s);
+        assert!(remove_all(&mut s));
+        assert!(has_note(&s));
+        // Moved with the last exercise: the note stays where it was.
+        let mut s = test();
+        run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        note_joined_to_the_summary(&mut s);
+        let n = scan(&s).exercises.len();
+        run(&mut s, "exercise.delete", json!({"exercise": n}));
+        assert_eq!(blocks(&s).len(), 1);
+        assert!(has_note(&s));
     }
 
     /// Units that differ between the variants go with each value; a result a variant lacks is

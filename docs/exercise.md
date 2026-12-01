@@ -649,7 +649,9 @@ The table sits in a block content control tagged `strix:variantSummary` whose co
 edited: a heading paragraph (*Riepilogo per variante*) opens it, the table follows, an empty
 paragraph closes it. The control is the setting: a saved document (.docx too) opens with it, still
 kept up to date; deleted whole, the summary is off. Moved elsewhere, it goes back after the last
-exercise. Word sees an ordinary table (`cmd/exercise/variant_summary.rs`).
+exercise. Text joined to its closing paragraph (Backspace at the start of the next
+paragraph) or written before its heading becomes a paragraph of its own: turning the summary off,
+moving it or hiding it touches only the summary. Word sees an ordinary table (`cmd/exercise/variant_summary.rs`).
 
 ## Commands
 
