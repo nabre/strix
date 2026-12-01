@@ -1,5 +1,5 @@
-# La CI esegue scripts/verifica.sh dentro lo STESSO devcontainer delle stanze:
-# se è verde in una stanza, è verde qui, e viceversa.
+# La CI esegue scripts/verifica.sh dentro lo STESSO devcontainer dei cantieri:
+# se è verde in un cantiere, è verde qui, e viceversa.
 #
 # Velocità: l'immagine del devcontainer si costruisce una volta sul ramo
 # principale e si pubblica su GHCR (ghcr.io/<proprietario>/<repo>/devcontainer);
