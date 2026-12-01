@@ -780,17 +780,25 @@ mod tests {
         assert_eq!(grid(&s).len(), 3);
     }
 
+    /// An ordering question gives its rows' letters in the right order, as the summary writes
+    /// them, with no symbol or unit.
     #[test]
     fn ordering_answers_are_values_in_the_correct_order() {
         let mut s = Session::new(Document::new());
         run(&mut s, "exercise.insert", json!({"kind": "ordering", "questions": [{"text": "Ordina", "items": ["uno", "due", "tre"]}]}));
-        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
-        let rows = values(&run(&mut s, "exercise.resultsTable", json!({"exercise": 1})));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "");
-        assert_eq!(rows[0].1, "");
-        assert!(!rows[0].2.is_empty());
-        assert_eq!(rows[0].3, "");
+        let r = run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        let rows = values(&r);
+        assert_eq!(rows.len(), 1, "{r}");
+        let (question, symbol, value, unit) = &rows[0];
+        assert!(question.is_empty() && symbol.is_empty() && unit.is_empty(), "{r}");
+        // The letters of the three rows, each once, in the order the summary gives.
+        let mut letters: Vec<&str> = value.split(", ").collect();
+        assert_eq!(letters.len(), 3, "{value}");
+        letters.sort_unstable();
+        assert_eq!(letters, ["A", "B", "C"], "{value}");
+        assert_eq!(summary(&s), vec![value.clone()]);
+        // The table shows it in the value column.
+        assert_eq!(grid(&s).get(1).and_then(|row| row.get(2)), Some(value));
     }
 
     /// The table goes with its exercise, and only exercises that ask for one have one.
