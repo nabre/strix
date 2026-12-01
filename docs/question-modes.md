@@ -139,8 +139,9 @@ steps of a procedure) by writing each item's position in the box in front of it.
   rows, hidden and taking no room in either copy, and comes back as it was when the question
   goes to open, calculation, drawing, worked example or inline completion again (a calculation
   works out its result again). Converting to multiple choice or matching drops it, as it does
-  any written answer. An answer holding a table is not converted to ordering (a hidden table
-  would still take its room): the command says so and changes nothing. Mode and items survive saving to .docx (in the answer control's settings).
+  any written answer. Both `exercise.questionMode` and `exercise.questions` refuse conversion
+  to ordering if the answer contains a table, including in multiple choice. The document stays
+  intact. Mode and items survive saving to .docx in the answer control's settings.
 
 ## Next
 

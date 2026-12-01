@@ -571,15 +571,27 @@ mod tests {
     /// dropping the table.
     #[test]
     fn an_answer_with_a_table_is_not_converted_to_ordering() {
+        assert_table_blocks_ordering("open", super::super::super::items::STYLE_ANSWER);
+    }
+
+    #[test]
+    fn a_choice_answer_with_a_table_is_not_converted_to_ordering() {
+        assert_table_blocks_ordering("choice", super::super::super::items::STYLE_CHOICE);
+    }
+
+    fn assert_table_blocks_ordering(kind: &str, style: &str) {
         let mut s = Session::new(Document::new());
-        run(&mut s, "exercise.insert", json!({"kind": "open", "questions": [{"text": "Spiega", "points": 1}]}));
-        let answer = s
+        run(&mut s, "exercise.insert", json!({"kind": kind, "questions": [{"text": "Spiega", "points": 1, "choices": ["Uno", "Due", "Tre"]}]}));
+        let (answer, para) = s
             .doc
             .body
             .iter()
-            .position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some(super::super::super::items::STYLE_ANSWER)))
+            .enumerate()
+            .filter_map(|(i, b)| b.as_para().map(|p| (i, p)))
+            .find(|(_, p)| p.props.style.as_deref() == Some(style))
             .unwrap();
-        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [answer], "off": OBJ.len_utf8()}}));
+        let off = if kind == "choice" { para.len() } else { OBJ.len_utf8() };
+        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [answer], "off": off}}));
         run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
         run(&mut s, "text.insert", json!({"text": "Dati del docente"}));
         let tables = |s: &Session| s.doc.body.iter().filter(|b| matches!(&***b, Block::Table(_))).count();
@@ -587,7 +599,7 @@ mod tests {
         assert!(s.doc.plain_text(StoryRef::Body).contains("Dati del docente"));
         let before = s.doc.body.clone();
         let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
-        assert_eq!(st["questions"][0]["type"], "open", "the table is in the answer: {st}");
+        assert_eq!(st["questions"][0]["type"], kind, "{st}");
         for (command, params) in [
             ("exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"})),
             ("exercise.questions", json!({"exercise": 1, "question": 1, "type": "ordering", "items": ["a", "b"], "points": 5})),
@@ -597,7 +609,7 @@ mod tests {
             assert_eq!(s.doc.body, before, "{command}: nothing changed");
         }
         let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
-        assert_eq!(st["questions"][0]["type"], "open", "{st}");
+        assert_eq!(st["questions"][0]["type"], kind, "{st}");
         assert_eq!(st["questions"][0]["points"], 1.0, "{st}");
         // Saved and opened again, the table is still there.
         let bytes = crate::io::save_bytes("table.docx", &s.doc).unwrap();
