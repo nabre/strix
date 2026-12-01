@@ -197,29 +197,6 @@ fn clip(t: &str) -> String {
     t.chars().filter(|&c| c != OBJ && c != '\n' && c != '\r').take(MAX_CELL).collect::<String>().trim().to_string()
 }
 
-/// Where the unit starts in a value as shown (`15 cm²` → `cm²`, `1 500 kN·m` → `kN·m`,
-/// `1,5·10³ m` → `m`, `2.5` → none): after the number, its digit groups, sign and power of ten.
-fn unit_start(value: &str) -> usize {
-    let numeric = |c: char| {
-        c.is_ascii_digit()
-            || c.is_whitespace()
-            || matches!(c, '±' | '^' | '.' | ',' | '+' | '-' | '−' | '\u{2009}' | '\u{202F}' | '\u{00A0}' | '\'' | '·' | '×' | 'E' | 'e')
-            || "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻".contains(c)
-    };
-    let chars: Vec<(usize, char)> = value.char_indices().collect();
-    let mut cut = 0;
-    for (k, &(i, c)) in chars.iter().enumerate() {
-        // `e`/`E`, `·` and `×` only inside a number (`1.5e3`, `1,5·10³`), never a unit's start.
-        let joins = matches!(c, 'e' | 'E' | '·' | '×');
-        let next_numeric = chars.get(k + 1).is_some_and(|&(_, n)| n.is_ascii_digit() || matches!(n, '+' | '-' | '−'));
-        if !numeric(c) || (joins && !next_numeric) {
-            break;
-        }
-        cut = i + c.len_utf8();
-    }
-    cut
-}
-
 /// A calculation's result as the calculations show it (`M = 30,375 kN·m`) split into its row:
 /// the symbol before the first `=`, the value and unit after the last. A warning or a result
 /// without `=` is all value.
@@ -232,10 +209,9 @@ fn calc_row(label: &str, found: &str) -> Row {
     let (Some((symbol, _)), Some((_, value))) = (found.split_once(" = "), found.rsplit_once(" = ")) else {
         return Row { question, value: clip(found), ..Row::default() };
     };
-    let value = value.trim();
-    let cut = unit_start(value);
-    let (number, unit) = if cut == 0 { (value, "") } else { (value.get(..cut).unwrap_or(value), value.get(cut..).unwrap_or_default()) };
-    Row { question, symbol: clip(symbol), value: clip(number), unit: clip(unit) }
+    // As the exercise's data read a value: a reciprocal unit keeps its own 1 (`2 1/cm³`).
+    let (number, unit) = super::data_line::split_value_unit(value);
+    Row { question, symbol: clip(symbol), value: clip(&number), unit: clip(&unit) }
 }
 
 /// The words hidden in the blocks `a..=b` (a text to complete), in order.
@@ -805,6 +781,26 @@ mod tests {
         assert_eq!((r.symbol.as_str(), r.value.as_str(), r.unit.as_str()), ("", "⚠ unknown name x", ""));
         let r = calc_row("e)", "E = 3 eV");
         assert_eq!((r.value.as_str(), r.unit.as_str()), ("3", "eV"));
+        let r = calc_row("f)", "n = 2 1/cm³");
+        assert_eq!((r.value.as_str(), r.unit.as_str()), ("2", "1/cm³"));
+        let r = calc_row("g)", "M = 30,375 kN·m");
+        assert_eq!((r.value.as_str(), r.unit.as_str()), ("30,375", "kN·m"));
+    }
+
+    /// From review: a reciprocal unit chosen in Question Settings (`n = 2 1/cm³`) gave the value
+    /// `2 1` and the unit `/cm³`.
+    #[test]
+    fn a_reciprocal_unit_keeps_its_one() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "document.setText", json!({"text": "Intro"}));
+        run(&mut s, "exercise.insert", json!({"title": "Densità", "questions": ["La densità"]}));
+        run(&mut s, "exercise.goWorking", json!({"question": 1}));
+        run(&mut s, "calc.insert", json!({"text": "n = 2 cm^(-3)", "display": true}));
+        run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "resultFormat": {"unit": "1/cm³"}}));
+        let r = run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        assert_eq!(values(&r), [("a)".into(), "n".into(), "2".into(), "1/cm³".into())], "{r}");
+        assert_eq!(grid(&s).get(1..).unwrap(), [["a)", "n", "2", "1/cm³"]]);
+        assert!(summary(&s).iter().any(|l| l.contains("n = 2 1/cm³")), "{:?}", summary(&s));
     }
 
     #[test]
