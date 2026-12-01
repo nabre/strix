@@ -120,6 +120,41 @@ fn owner(layout: &Layout, i: usize) -> Option<usize> {
     layout.parts.get(i.checked_sub(1)?).and_then(|(x, _)| *x).filter(|&e| last_block(layout, e).is_some_and(|l| l + 1 == i))
 }
 
+/// The selection's ends in the body after `n` top-level blocks were put in at `at`: those at or
+/// after it move down with the text they are in.
+fn shift_inserted(s: &mut Session, at: usize, n: usize) {
+    for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
+        if pos.story != StoryRef::Body {
+            continue;
+        }
+        if let Some(top) = pos.path.0.first_mut()
+            && *top as usize >= at
+        {
+            *top = u32::try_from((*top as usize).saturating_add(n)).unwrap_or(u32::MAX);
+        }
+    }
+}
+
+/// The selection's ends in the body after the top-level blocks `from..=to` were taken out: those
+/// after them move up with their text; one inside them goes to the start of what took their place.
+fn shift_removed(s: &mut Session, from: usize, to: usize) {
+    let n = to.saturating_sub(from).saturating_add(1);
+    for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
+        if pos.story != StoryRef::Body {
+            continue;
+        }
+        let Some(top) = pos.path.0.first().map(|&t| t as usize) else { continue };
+        if top > to {
+            if let Some(t) = pos.path.0.first_mut() {
+                *t = u32::try_from(top - n).unwrap_or(u32::MAX);
+            }
+        } else if top >= from {
+            pos.path = super::body_path(from);
+            pos.off = 0;
+        }
+    }
+}
+
 /// `t` cut to [`MAX_CELL`] characters, without line breaks or object markers.
 fn clip(t: &str) -> String {
     t.chars().filter(|&c| c != OBJ && c != '\n' && c != '\r').take(MAX_CELL).collect::<String>().trim().to_string()
@@ -311,6 +346,7 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
     for i in stale.into_iter().rev() {
         if i < s.doc.body.len() {
             s.doc.body.remove(i);
+            shift_removed(s, i, i);
             changed = true;
         }
     }
@@ -345,11 +381,13 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
                 new.controls.close = 1;
                 let at = at.min(s.doc.body.len());
                 s.doc.body.insert(at, Arc::new(Block::Table(new)));
+                shift_inserted(s, at, 1);
                 // A paragraph after it, so the text can go on after the table (before the
                 // results summary or at the end of the document).
                 let follows = layout.parts.get(at).map(|(_, part)| *part);
                 if matches!(follows, None | Some(Part::Results)) || !matches!(s.doc.body.get(at + 1).map(|b| &**b), Some(Block::Para(_))) {
                     s.doc.body.insert(at + 1, para_block(Paragraph::new()));
+                    shift_inserted(s, at + 1, 1);
                 }
                 changed = true;
             }
@@ -646,6 +684,28 @@ mod tests {
         let layout = scan(&s);
         let i = s.doc.body.iter().position(|b| is_results_table(b)).unwrap();
         assert_eq!(owner(&layout, i), Some(0));
+    }
+
+    /// From review: turning a table on or off moved the selection onto other text (the next
+    /// exercise's statement, the solution's heading), so typing replaced it.
+    #[test]
+    fn the_selection_stays_on_its_text() {
+        let mut s = calc();
+        run(&mut s, "caret.docEnd", json!({}));
+        run(&mut s, "exercise.insert", json!({"title": "Secondo", "questions": ["Trova la freccia"]}));
+        run(&mut s, "select.text", json!({"text": "Trova la freccia"}));
+        assert_eq!(s.selected_text(), "Trova la freccia");
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        assert_eq!(s.selected_text(), "Trova la freccia");
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": false}));
+        assert_eq!(s.selected_text(), "Trova la freccia");
+        // A caret after the table, at the end of the document, stays where it was too.
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        run(&mut s, "select.text", json!({"text": "Secondo"}));
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 2, "on": true}));
+        assert_eq!(s.selected_text(), "Secondo");
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": false}));
+        assert_eq!(s.selected_text(), "Secondo");
     }
 
     #[test]
