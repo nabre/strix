@@ -21,6 +21,7 @@ deleted; the automatic parts can't be edited):
 | Solution | `strix:exercise.solution` | can't delete | a heading (Risoluzione), then each question repeated with its free working under it |
 | Repeated question | `strix:exercise.prompt` | read-only | `a) …`: one per question, rebuilt automatically; the working after it stays |
 | Results summary | `strix:results` | read-only | at the very end of the document, **one for all exercises**; each result is written as an equation (subscripts built up, units upright in the unit colour, as the calculations show them: *a) V<sub>B</sub> = 14.075 kN*), not a calculation; several results of one question side by side with `; `; a warning or *risultato non indicato* stays text |
+| Results table | `strix:resultsTable` | read-only (heading, table, closing paragraph) | right after an exercise that asks for one (`exercise.resultsTable {"on": true}`): a row per result of each question — question, symbol, value, unit; see Results table |
 
 **Editing keeps the structure.** Backspace and Delete never join a paragraph across the edge of
 a part (the statement into the title, a question into the statement, the title into the paragraph
@@ -549,6 +550,47 @@ questions, titles, marks or results (with the automatic recalculation, `docs/cal
 demand with `exercise.update` (Update Summary in command search). Adding an exercise later moves the summary back
 to the end.
 
+## Results table
+
+An exercise can have a **results table** of its own, for the corrected copy:
+`exercise.resultsTable {"on": true}` (`"exercise": n`; by default the exercise at the caret, or
+the document's only one) puts it right after the exercise, `{"on": false}` takes it away, each in
+one undo step; without `on` the command only reads it → `{"exercise", "on", "rows": [{"question",
+"symbol", "value", "unit"}], "omitted"}`.
+
+| Domanda | Simbolo | Valore | Unità |
+|---|---|---|---|
+| a) | R | 27 | kN |
+| b) | M | 30,375 | kN·m |
+
+- one **row per result** of each question, from the same results as the summary (the last
+  calculation of its working, or those chosen with Result Of): `M = 30,375 kN·m` gives the
+  symbol (written as an equation, so `V_B` shows its subscript), the value and the unit as the
+  summary writes them, so they follow Question Settings' result format and the document's decimal
+  comma; a warning goes in the value column. Nothing is cut: every result has its row and every
+  answer is whole, up to the document model's limit on a table's rows (32,767), past which the
+  last row counts the rest (`… +12`) and the command says how many (`omitted`, its `rows` still
+  lists them all);
+- in a quiz, a multiple choice gives its correct options (`B`), a true/false its column (`V`),
+  an ordering question its answers in the correct order, and a text to complete its hidden words,
+  in the value column with no symbol or unit; open answers,
+  drawings, worked examples, matchings and questions without a result give no row;
+- it is **rebuilt with the summary**: another variant, other data or another working, and its
+  values follow at once; the headings are in the exercise's language;
+- it belongs to the **corrected copy**: an exercise whose solution is hidden (`exercise.show
+  {"solution": false}`, the students' copy) hides its table as hidden text too.
+
+The setting is kept on the exercise control (a `strix:exerciseResultsTable` element Word
+ignores), so a saved document (.docx too) opens with its table, still kept up to date. The table
+sits in a block content control tagged `strix:resultsTable` whose content can't be edited: a
+heading paragraph (*Tabella dei risultati*, in the exercise's language) opens it, the table
+follows, an empty paragraph closes it. Typing in it, deleting its text, a row or a column is
+refused, as in the results summary. A selection over the exercise and its table deletes both;
+deleted alone while its exercise still asks for it, the table comes back. A table no exercise asks
+for (its exercise deleted, its setting off, or another exercise put in between) goes, and the
+exercise that asks for one gets it back right after it. The selection stays on its text when a
+table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs`).
+
 ## Commands
 
 | Id | Does |
@@ -566,6 +608,7 @@ to the end.
 | `exercise.show` | the parts shown (`{"exercise"?: n, "solution"?, "results"?: bool}`; in a series every exercise) → `{"series", "solution", "results", "grid", "exercises"}` |
 | `exercise.grid` | graph paper after the questions (`{"exercise"?: n, "on"?: bool}` and graph.set's parameters but `background`; in a series every exercise) |
 | `exercise.scores` | the scores table: insert or remove it (`{"on"}`), add, remove or rename a criterion (`{"add"}`, `{"remove": n}`, `{"rename": n, "name"}`), set points (`{"exercise": n, "criterion": n, "points"}`) → `{"on", "criteria", "points", "exercises"}` |
+| `exercise.resultsTable` | an exercise's results table: turn it on or off (`{"exercise"?: n, "on"?: bool}`) → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}], "omitted"}` |
 | `exercise.frontispiece` | add or remove the frontispiece (`{"on"?: bool}`) → `{"on"}` |
 | `exercise.data` | the data and variants of an exercise, with per-item errors |
 | `exercise.setData` | replace the data and variants (`{"exercise"?, "data": {"items", "variants", "active"}}`) |
@@ -590,8 +633,7 @@ to the end.
 
 ## Next
 
-- A results table per exercise (question, symbol, value, unit) and a check against expected
-  values; a summary per variant in the document (the assessment pack's Teacher Key already has a
+- A check against expected values; a summary per variant in the document (the assessment pack's Teacher Key already has a
   synoptic table of every variant); statement data recalled into the solution as values.
 
 (Worked steps under a result, listed here before, are calc's Show Steps: [calc.md](calc.md).)
@@ -627,6 +669,7 @@ same commands the ribbon runs (`crates/engine/src/sample_calc.rs`), as the sampl
 
 ## Revision history
 
+- 2026-12-01: results table per exercise (`exercise.resultsTable`, `strix:resultsTable`): a row per result of each question (question, symbol, value, unit), rebuilt with the results summary, hidden with the solution, kept in .docx.
 - 2026-11-30: units per variant, review: an empty unit is the variant's own (`50 %` rewritten without the `%` was `0.5 %`); a reciprocal unit written whole (`n = 2 1/cm³`) is read as the unit, not as `2 1` per `/cm³`; converted values keep 15 significant digits (12 lost digits) and read back as written (`2·10^-6`); adding or removing a variant no longer gives a datum `units: null`, which `exercise.setData` refused.
 - 2026-11-30: Question Settings, from review: True and False written as options on lines of their own keep Options (shuffling, teacher notes), which they use, and say the student ticks among the options (`exercise.questions` reports `inline` for a statement answered on its line); the answer space's and result format's boxes (number boxes, style and rounding lists, the colour) keep to the boxes' column in a narrow pane instead of their own widths (the style list was 130 points wide whatever the column), and the form is never wider than the pane.
 - 2026-11-27: units per variant: a variant may give a datum in another unit of the same physical quantity (`DataItem::units`, `set_datum`, `same_quantity`, `convert_value`); changing only the unit converts the value so the quantity stays; the data part, the sandbox, the checks, the variant generator (value and unit kept together by index) and the Exercise Data pane (add/remove variant, values on hover) follow each variant's unit; a unit of another quantity or a typo changes only the active variant and is reported (`unit_conflict`, `data_units_conflict`).
