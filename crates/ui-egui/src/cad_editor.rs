@@ -218,6 +218,8 @@ pub enum Tool {
     ArrayRect,
     /// A polar array of the selection: how many items (typed), then the centre.
     ArrayPolar,
+    /// A constraint or driving dimension: the geometry picked, then its value (`constraints`).
+    Constrain(constraints::Make),
 }
 
 impl Tool {
@@ -236,7 +238,7 @@ impl Tool {
 
     /// The next click picks an object rather than a point: no snaps move it.
     fn picks_object(self) -> bool {
-        matches!(self, Tool::Trim | Tool::Extend | Tool::Fillet | Tool::Chamfer | Tool::MatchProp)
+        matches!(self, Tool::Trim | Tool::Extend | Tool::Fillet | Tool::Chamfer | Tool::MatchProp | Tool::Constrain(_))
     }
 
     pub fn parse(name: &str) -> Option<Tool> {
@@ -284,7 +286,7 @@ impl Tool {
             "stretch" | "s" | "stira" => Tool::Stretch,
             "arrayRect" | "arrayrect" | "ar" | "serie" => Tool::ArrayRect,
             "arrayPolar" | "arraypolar" | "arp" | "seriePolare" => Tool::ArrayPolar,
-            _ => return None,
+            _ => return constraints::Make::parse(name).map(Tool::Constrain),
         })
     }
 
@@ -372,6 +374,8 @@ impl Tool {
             (Tool::ArrayRect, 0) => "Array: base point",
             (Tool::ArrayRect, _) => "Array: end point (the far corner of the grid)",
             (Tool::ArrayPolar, _) => "Polar array: centre (type a number to change how many items)",
+            // The editor's own prompt says what to pick (`constraints::prompt`).
+            (Tool::Constrain(_), _) => "Constraint: pick the geometry",
         }
     }
 }
@@ -489,6 +493,8 @@ pub struct CadEditor {
     /// The underlay as shown (in this drawing's unit and scale, moved, faded, locked) and its
     /// rendering: drawn under the sheet's drawing and snapped to, never picked.
     pub(crate) underlay: Option<(Drawing, Rendered)>,
+    /// The constraint tools' picks, the selected constraint, the symbols (`constraints`).
+    pub(crate) constraint: constraints::State,
 }
 
 /// The second command of each paired button last chosen (Tangent Line, Extend, Chamfer, Polar
@@ -710,6 +716,7 @@ pub fn open(app: &mut WordApp) -> Result<(), String> {
         block: blocks::BlockState::default(),
         space,
         underlay: None,
+        constraint: constraints::State::default(),
     });
     // Drawings are drawn in millimetres: `cad::edited` gives one in centimetres or metres converted
     // (its real size, dimension texts and expressions kept); the document takes it with the first
@@ -816,12 +823,13 @@ pub fn command(app: &mut WordApp, id: &str, p: &serde_json::Value) -> Result<ser
     match id {
         "ui.cadArrayMode" => return series::command(app, p),
         "ui.cadBlock" => return blocks::command(app, p),
+        "ui.cadConstraint" => return constraints::command(app, p),
         "ui.cadTool" => {
             let tool = p
                 .get("tool")
                 .and_then(serde_json::Value::as_str)
                 .and_then(Tool::parse)
-                .ok_or("tool: select, line, lineTan, polyline, rect, circle, circleDiameter, circle2p, circle3p, circleTtr, circleTtt, arc, arc3p, arcSce, arcSer, point, text, dimAligned, dimHorizontal, dimVertical, dimAngular, dimContinue, dimBaseline, level, strip, slope, hatch, move, copy, scale, rotate, mirror, offset, trim, extend, fillet, chamfer, explode, join, matchProp, stretch, arrayRect, arrayPolar")?;
+                .ok_or("tool: select, line, lineTan, polyline, rect, circle, circleDiameter, circle2p, circle3p, circleTtr, circleTtt, arc, arc3p, arcSce, arcSer, point, text, dimAligned, dimHorizontal, dimVertical, dimAngular, dimContinue, dimBaseline, level, strip, slope, hatch, move, copy, scale, rotate, mirror, offset, trim, extend, fillet, chamfer, explode, join, matchProp, stretch, arrayRect, arrayPolar, horizontal, vertical, parallel, perpendicular, coincident, tangent, equal, fixed, distance, radius, angle")?;
             if let Some(ed) = app.cad.as_mut() {
                 ed.set_tool(tool);
                 if let Some(d) = immediate(ed) {
@@ -1300,6 +1308,9 @@ pub fn command(app: &mut WordApp, id: &str, p: &serde_json::Value) -> Result<ser
 }
 
 fn delete_selection(app: &mut WordApp) {
+    if constraints::delete_selected(app) {
+        return;
+    }
     let Some(ed) = app.cad.as_mut() else { return };
     if ed.selection.is_empty() {
         return;
@@ -1377,6 +1388,7 @@ fn parse_dash(d: &str) -> Option<Dash> {
 }
 
 mod blocks;
+pub(crate) mod constraints;
 mod series;
 
 impl CadEditor {
@@ -1399,6 +1411,7 @@ impl CadEditor {
         self.grip = None;
         // A block waiting for its point is given up with the tool it belonged to.
         self.block.pick = None;
+        self.constraint.restart();
         self.picking = tool.takes_selection() && self.selection.is_empty();
         if matches!(tool, Tool::DimContinue | Tool::DimBaseline) {
             // From the one linear dimension selected, else from the one picked next (Enter: the
@@ -1564,7 +1577,7 @@ impl CadEditor {
     /// Esc: the innermost step first (a polygon, a window, Remove mode, a grip, the points, the
     /// command), then the selection. Returns a polyline in progress, kept.
     fn escape(&mut self) -> Option<Drawing> {
-        if self.poly.take().is_some() || self.win.take().is_some() || self.block.pick.take().is_some() {
+        if self.poly.take().is_some() || self.win.take().is_some() || self.block.pick.take().is_some() || constraints::escape(self) {
             return None;
         }
         if self.remove_mode {
@@ -1586,7 +1599,7 @@ impl CadEditor {
 
     /// The prompt at the command line.
     fn prompt(&self) -> String {
-        if let Some(p) = blocks::prompt(self) {
+        if let Some(p) = blocks::prompt(self).or_else(|| constraints::prompt(self)) {
             return p;
         }
         if let Some((mode, _)) = &self.poly {
@@ -1825,6 +1838,7 @@ fn tool_name(tool: Tool) -> &'static str {
         Tool::Stretch => "Stretch",
         Tool::ArrayRect => "Rectangular Array",
         Tool::ArrayPolar => "Polar Array",
+        Tool::Constrain(m) => m.label(),
     }
 }
 
@@ -2062,6 +2076,9 @@ impl CadEditor {
     /// Enter with nothing typed (or Space): closes a polygon, confirms the objects, ends the
     /// command (a polyline in progress is kept), or at the idle prompt repeats the last command.
     fn enter(&mut self) -> Option<Drawing> {
+        if constraints::enter(self) {
+            return None;
+        }
         if self.poly.is_some() {
             self.finish_poly(self.remove_mode);
             return None;
@@ -2147,6 +2164,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         paint_sheet(ed, &painter, view, rgb(unit));
         paint_selection(ed, &painter, view, t.accent);
         paint_dim_parts(ed, &painter, view, hovering.is_some());
+        constraints::paint(ed, &painter, view, hovering, t.accent);
         let grips = shown_grips(ed, view);
         paint_grips(ed, &painter, &grips, hovering);
         let hover_grip = hovering
@@ -2203,7 +2221,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         // passed over like a click that took a grip): the field stores its value as it loses the
         // keyboard, in the pane drawn below, and a click that also changed the selection would
         // have left it nothing to store the value in.
-        let grip_click = grip_click | ed.panel_typing;
+        let grip_click = grip_click | ed.panel_typing | constraints::click(ed, &resp, hover);
         if selecting && !grip_click && !ed.grip_drag && !mods.alt {
             select_input(ed, &resp, view, (hover, hover_grip), tol, removing);
         } else if resp.clicked_by(egui::PointerButton::Primary)
@@ -2280,6 +2298,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     if let Some(a) = act {
         apply(app, a);
     }
+    constraints::after_frame(app);
     if let Some(name) = app.cad.as_mut().and_then(|e| e.rename.take())
         && let Err(e) = app.run("ui.cadName", json!({"name": name}))
         && let Some(ed) = app.cad.as_mut()
@@ -2738,6 +2757,7 @@ fn status_line(ed: &CadEditor, ui: &mut Ui, cursor: Option<Pt>, base: Option<Pt>
             }
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 6.0;
+            constraints::status(ed, ui);
             let once = match ed.snap_once {
                 Some(Some(k)) => format!("{}: {}   ", tl!("Next point"), tl!(snap_name(k))),
                 Some(None) => format!("{}: {}   ", tl!("Next point"), tl!("no snap")),
@@ -2792,6 +2812,8 @@ fn run_typed(ed: &mut CadEditor, cursor: Option<Pt>, typing_text: bool) -> (Opti
             Some(o) => ed.run_option(o),
             None => ed.message = format!("{} {typed}", tl!("Unknown selection option:")),
         }
+    } else if constraints::typed(ed, typed) {
+        // A driving dimension's value.
     } else if blocks::typed(ed, typed) {
         // B: Create Block, I: Insert Block (at the idle prompt).
     } else if series::typed_option(ed, typed) {
@@ -3838,6 +3860,10 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
     if let Some(made) = blocks::feed(ed, p) {
         return made;
     }
+    if let Tool::Constrain(make) = ed.tool {
+        constraints::feed(ed, make, p);
+        return None;
+    }
     ed.message.clear();
     if ed.tool == Tool::Text {
         // One point only, the text's position: another click moves it, and what is typed next
@@ -4657,6 +4683,7 @@ fn annotate_tab(app: &mut WordApp, ui: &mut Ui) {
             crate::widgets::ButtonAction::new("ui.cadFlip", json!({}), false),
         );
     });
+    constraints::group(app, ui);
     crate::cad_style_dialog::styles_group(app, ui);
     units_group(app, ui);
     group(ui, "Hatch", None, app, |ui, app| {
