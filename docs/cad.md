@@ -330,7 +330,8 @@ Distance, Radius and Angle, and **Show Constraints** (the symbols on or off). Th
 - **Driving values.** Once a driving dimension's geometry is picked, the command line asks for
   its value: a number (a length in the input unit, or with its own unit such as `2.5m`; an angle
   in degrees) or a parameter of the calculations defined before the drawing (`L`, `b/2`; `{L}`
-  is read as `L`). Enter alone keeps the value measured now, which the prompt shows.
+  is read as `L`). Enter alone keeps the value measured now, which the prompt shows. Constraint
+  edits preserve the drawing's saved unit, including centimetres and metres.
 - **Symbols.** Every constraint shows a symbol beside its geometry (a driving dimension with its
   value, `L = 100`; a distance between two points with a dashed line between them): blue when
   met, red when not, in the accent colour when selected, stacked side by side when several

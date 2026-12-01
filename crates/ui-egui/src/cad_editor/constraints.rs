@@ -755,27 +755,37 @@ pub(super) fn after_frame(app: &mut WordApp) {
 /// Runs the change asked for, if any, through the command channel, and reads the drawing back.
 pub(crate) fn flush(app: &mut WordApp) {
     let Some(request) = app.cad.as_mut().and_then(|e| e.constraint.request.take()) else { return };
-    let Some(pos) = app.cad.as_ref().map(|e| e.pos.clone()) else { return };
-    // A drawing in cm or m is shown converted to mm and taken by the document with the first
-    // change: the constraint's references and lengths are the editor's, so it goes first.
-    let stored_unit = super::current_source(app, &pos).and_then(|s| Drawing::from_json(&s).ok()).map(|d| d.unit);
-    if let Some(d) = app.cad.as_ref().map(|e| e.drawing.clone())
-        && stored_unit.is_some_and(|u| u != d.unit)
-    {
-        super::commit(app, &d);
-    }
-    super::select_drawing(app, &pos);
+    let Some(ed) = app.cad.as_ref() else { return };
+    let pos = ed.pos.clone();
+    // The editor shows millimetres, while the commands use the saved drawing's unit.
+    // Translate numeric lengths before dispatch so the constraint is the only edit.
+    let value_in_source = |make: Make, value: &Value| {
+        if matches!(make, Make::Distance | Make::Radius)
+            && let Some(number) = value.as_f64()
+            && let Some(source) = super::current_source(app, &pos)
+            && let Ok(drawing) = Drawing::from_json(&source)
+        {
+            json!(number * (ed.drawing.unit.mm() / drawing.unit.mm()))
+        } else {
+            value.clone()
+        }
+    };
     let (command, params) = match &request {
         Request::Add { make, on, value } => {
             let mut p = json!({"type": make.name(), "on": on});
             if let Some(v) = value {
-                p["value"] = v.clone();
+                p["value"] = value_in_source(*make, v);
             }
             ("cad.constrain", p)
         }
-        Request::Set { id, value } => ("cad.setConstraint", json!({"id": id, "value": value})),
+        Request::Set { id, value } => {
+            let kind = ed.drawing.constraints.iter().find(|constraint| constraint.id == *id).map(|constraint| &constraint.kind);
+            let value = kind.map_or_else(|| value.clone(), |kind| value_in_source(Make::of(kind), value));
+            ("cad.setConstraint", json!({"id": id, "value": value}))
+        }
         Request::Remove { id } => ("cad.unconstrain", json!({"id": id})),
     };
+    super::select_drawing(app, &pos);
     let result = app.run(command, params);
     super::reload(app);
     let Some(ed) = app.cad.as_mut() else { return };
@@ -1298,6 +1308,54 @@ mod tests {
         assert_eq!(conflict.with.len(), 2, "{conflict:?}");
         assert!(text.contains(&format!("{first} Horizontal")) && text.contains(&format!("{} Vertical", conflict.id)), "{text}");
         assert!(ed.message.contains("conflict"), "{}", ed.message);
+    }
+
+    #[test]
+    fn a_conflict_in_centimetres_leaves_source_and_undo_intact() {
+        let drawing = json!({"unit": "cm", "scale": 1,
+            "entities": [{"id": "e1", "type": "line", "a": [0, 0], "b": [10, 0]}],
+            "constraints": [{"id": "c1", "type": "horizontal", "on": ["e1"]}]});
+        let mut h = harness(app_with(drawing, &[]));
+        let ed = h.state().cad.as_ref().unwrap();
+        let pos = ed.pos.clone();
+        let source = super::super::current_source(h.state(), &pos).unwrap();
+        assert_eq!(Drawing::from_json(&source).unwrap().unit, strix_cad::Unit::Cm);
+        let ends = line_ends(h.state());
+        let undo = h.state().session.undo_history().len();
+        h.state_mut().run("ui.cadTool", json!({"tool": "vertical"})).unwrap();
+        let middle = screen(&h, Pt::new(50.0, 0.0));
+        click_at(&mut h, middle);
+        let ed = h.state().cad.as_ref().unwrap();
+        let (status, good) = status_text(ed).unwrap();
+        assert!(!good && status.contains("c1 Horizontal") && status.contains("Vertical"), "{status}");
+        assert_eq!(line_ends(h.state()), ends);
+        assert_eq!(super::super::current_source(h.state(), &pos).unwrap(), source);
+        assert_eq!(h.state().session.undo_history().len(), undo);
+    }
+
+    #[test]
+    fn numeric_driving_values_use_the_source_unit_and_one_undo_step() {
+        let mut drawing = sloped_line();
+        drawing["unit"] = json!("cm");
+        drawing["input"] = json!("mm");
+        drawing["entities"][0]["b"] = json!([10, 5]);
+        let mut app = app_with(drawing, &[]);
+        let pos = app.cad.as_ref().unwrap().pos.clone();
+        let undo = app.session.undo_history().len();
+        let ed = app.cad.as_mut().unwrap();
+        ed.constraint.request = Some(Request::Add { make: Make::Distance, on: vec!["e1".into()], value: Some(json!(80)) });
+        flush(&mut app);
+        let (a, b) = line_ends(&app);
+        assert!((a.minus(b).len() - 80.0).abs() < 1e-6);
+        assert_eq!(app.session.undo_history().len(), undo + 1, "one undo step for the new constraint");
+        let source = super::super::current_source(&app, &pos).unwrap();
+        assert_eq!(Drawing::from_json(&source).unwrap().unit, strix_cad::Unit::Cm);
+        let id = constraints(&app)[0].id.clone();
+        app.cad.as_mut().unwrap().constraint.request = Some(Request::Set { id, value: json!(40) });
+        flush(&mut app);
+        let (a, b) = line_ends(&app);
+        assert!((a.minus(b).len() - 40.0).abs() < 1e-6);
+        assert_eq!(app.session.undo_history().len(), undo + 2, "one undo step for the new value");
     }
 
     /// Acceptance 5: the symbols are the editor's: the page's picture, the SVG image and the PDF
