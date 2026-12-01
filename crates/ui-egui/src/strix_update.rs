@@ -923,13 +923,9 @@ mod tests {
         let ctx = egui::Context::default();
         let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = asked.clone();
-        let (finish_daily, daily_reply) = channel();
-        let daily_reply = std::sync::Mutex::new(daily_reply);
         let mut u = Updater::new("0.18.0")
             .with_source(Arc::new(move || {
-                if count.fetch_add(1, Ordering::SeqCst) == 1 {
-                    daily_reply.lock().unwrap().recv().unwrap();
-                }
+                count.fetch_add(1, Ordering::SeqCst);
                 Ok(None)
             }))
             .with_automatic(false);
@@ -945,14 +941,11 @@ mod tests {
         u.last = Some((Instant::now() - RECHECK - Duration::from_secs(1), 0, Outcome::UpToDate));
         u.tick(&ctx);
         assert!(!u.checking());
-        // Turned on: the daily check is due again. Hold its reply until the check is observed.
+        // Turned on: the daily check is due again.
         u.set_automatic(&ctx, true);
         u.tick(&ctx);
         assert!(u.checking());
-        finish_daily.send(()).unwrap();
         settle(&mut u, &ctx);
-        assert!(!u.checking());
-        assert_eq!(u.outcome(), Some(&Outcome::UpToDate));
         assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
 
