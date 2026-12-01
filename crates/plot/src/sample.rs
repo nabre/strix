@@ -1,8 +1,10 @@
 //! Adaptive sampling, discontinuity/pole splitting and viewport clipping.
 
-use strix_calc::{CalcError, Options, Quantity, Value, Worksheet, unit};
+use strix_calc::{CalcError, Dim, Matrix, Options, Quantity, Value, Worksheet, unit};
 
 use crate::MAX_SAMPLES;
+
+const MATRIX_RESULT_ERROR: &str = "plot expression evaluated to a matrix instead of a scalar";
 
 /// Evaluates scalar expressions `f(var)` against a [`Worksheet`], handling unit scaling or
 /// coherent-SI fallback when dimensioned parameters mix with plain plot coordinates.
@@ -33,6 +35,11 @@ impl ScalarEval {
                         let nums: Vec<Quantity> = v.iter().map(|q| Quantity::number(q.value)).collect();
                         if let Ok(vec) = strix_calc::Vector::from_quantities(&nums) {
                             plain.define(name, Value::Vector(vec));
+                        }
+                    }
+                    Value::Matrix(m) => {
+                        if let Ok(matrix) = Matrix::new(m.rows(), m.cols(), m.values().to_vec(), Dim::NONE) {
+                            plain.define(name, Value::Matrix(matrix));
                         }
                     }
                 }
@@ -76,6 +83,10 @@ impl ScalarEval {
                 self.record_error("plot expression evaluated to a vector instead of a scalar");
                 None
             }
+            Ok(Value::Matrix(_)) => {
+                self.record_error(MATRIX_RESULT_ERROR);
+                None
+            }
             Err(
                 CalcError::DimensionMismatch { .. }
                 | CalcError::ExponentNotDimensionless { .. }
@@ -86,6 +97,10 @@ impl ScalarEval {
                 self.plain.scope().set_spent(0);
                 match self.plain.eval_expr(expr) {
                     Ok(Value::Scalar(q)) if q.value.is_finite() => Some(q.value),
+                    Ok(Value::Matrix(_)) => {
+                        self.record_error(MATRIX_RESULT_ERROR);
+                        None
+                    }
                     Err(e) => {
                         if self.last_domain_error.is_none() {
                             self.last_domain_error = Some(e.to_string());
@@ -492,4 +507,29 @@ pub(crate) fn clip_segment(a: (f64, f64), b: (f64, f64), x_min: f64, x_max: f64,
         }
     }
     Some(((a.0 + u1 * dx, a.1 + u1 * dy), (a.0 + u2 * dx, a.1 + u2 * dy)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_sampling_keeps_matrix_magnitudes_in_si_fallback() {
+        let mut ws = Worksheet::new(Options::default());
+        ws.eval_statement("A = ■(2&0@0&3) cm");
+        let mut eval = ScalarEval::new(Some(&ws), None, None);
+        let y = eval.eval_at("x", "det(A + x*■(1&0@0&1))", 1.0).expect("scalar ordinate");
+        assert!((y - 1.02 * 1.03).abs() < 1e-9, "{y}");
+    }
+
+    #[test]
+    fn matrix_ordinates_are_rejected_with_or_without_si_fallback() {
+        let mut ws = Worksheet::new(Options::default());
+        ws.eval_statement("A = ■(2&0@0&3) cm");
+        for expr in ["A", "A + x*■(1&0@0&1)"] {
+            let mut eval = ScalarEval::new(Some(&ws), None, None);
+            assert_eq!(eval.eval_at("x", expr, 1.0), None, "{expr}");
+            assert_eq!(eval.last_hard_error.as_deref(), Some(MATRIX_RESULT_ERROR), "{expr}");
+        }
+    }
 }
