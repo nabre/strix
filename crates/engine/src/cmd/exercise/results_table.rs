@@ -259,6 +259,11 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
                         out.push(Row { question: label, value: clip(&words.join(", ")), ..Row::default() });
                     }
                 }
+                Mode::Ordering => {
+                    if let Some(value) = super::stem_items::ordering::summary(&it.settings.items, &ex.data, e, k) {
+                        out.push(Row { question: label, value: clip(&value), ..Row::default() });
+                    }
+                }
                 Mode::Open | Mode::Drawing | Mode::Worked | Mode::Matching => {}
             }
         }
@@ -773,6 +778,19 @@ mod tests {
         assert_eq!(rows[1].0, "b)");
         assert!(!rows[1].2.is_empty() && rows[1].1.is_empty() && rows[1].3.is_empty(), "{r}");
         assert_eq!(grid(&s).len(), 3);
+    }
+
+    #[test]
+    fn ordering_answers_are_values_in_the_correct_order() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "exercise.insert", json!({"kind": "ordering", "questions": [{"text": "Ordina", "items": ["uno", "due", "tre"]}]}));
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        let rows = values(&run(&mut s, "exercise.resultsTable", json!({"exercise": 1})));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "");
+        assert_eq!(rows[0].1, "");
+        assert!(!rows[0].2.is_empty());
+        assert_eq!(rows[0].3, "");
     }
 
     /// The table goes with its exercise, and only exercises that ask for one have one.

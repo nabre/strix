@@ -571,8 +571,9 @@ one undo step; without `on` the command only reads it → `{"exercise", "on", "r
   answer is whole, up to the document model's limit on a table's rows (32,767), past which the
   last row counts the rest (`… +12`) and the command says how many (`omitted`, its `rows` still
   lists them all);
-- in a quiz, a multiple choice gives its correct options (`B`), a true/false its column (`V`), a
-  text to complete its hidden words, in the value column with no symbol or unit; open answers,
+- in a quiz, a multiple choice gives its correct options (`B`), a true/false its column (`V`),
+  an ordering question its answers in the correct order, and a text to complete its hidden words,
+  in the value column with no symbol or unit; open answers,
   drawings, worked examples, matchings and questions without a result give no row;
 - it is **rebuilt with the summary**: another variant, other data or another working, and its
   values follow at once; the headings are in the exercise's language;
