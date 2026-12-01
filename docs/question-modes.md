@@ -3,8 +3,8 @@
 > **Status:** a mode per question (open, multiple choice, true/false, calculation, CAD drawing,
 > worked example, inline completion, matching, ordering), mixed in one quiz; figures to complete
 > through the CAD drawing's answer layers and entities · **Last updated:** 2026-12-01 ·
-> **Change:** ordering questions (*ordinamento*), in the commands; the Question Settings
-> controls for them are still to come.
+> **Change:** ordering questions (*ordinamento*) in Question Settings: the type in the selector
+> and the Items edited there.
 
 Strix's teaching side is built for **assessment moments** (*momenti di valutazione*): tests,
 classwork, homework, a worked example handed out before them. The unit is the **exercise**
@@ -131,6 +131,12 @@ steps of a procedure) by writing each item's position in the box in front of it.
   item is on row B, the second on row D…), as does the synoptic table of the assessment pack.
 - A question with no items shows one row (`…`); Exercise Check warns about one with fewer than
   two items.
+- In Exercise › Questions › Question Settings, **Ordering** is in the question's type list
+  and in Add Question's menu; under an ordering question its **Items** are listed in the right
+  order, numbered: each is renamed in its box, the text applied as it is typed and undone in one
+  step (emptied, it goes once the box is left), moved up or down with ▲ and ▼
+  or removed with ×; New Item and Add Item (or Enter) add one at the end, up to 26. Each change
+  sends the whole list as `exercise.questions {"items"}`.
 - `exercise.questionMode` converts to and from the other modes: from multiple choice the options
   become the items, in the order the teacher wrote them (whatever order the active variant
   shows), and to multiple choice the items become the options (none ticked); the items stay
@@ -145,7 +151,6 @@ steps of a procedure) by writing each item's position in the box in front of it.
 
 ## Next
 
-- Ordering in Question Settings: the mode in the selector and an Items box (one per line).
 - A worked example numbered on its own (*Esempio 1*) instead of in the exercises' numbering.
 
 Landed from the stages planned here: **ordering** (above), the **worked example** (`worked`: its solution always shown,
@@ -168,6 +173,7 @@ rationales (`strix:rationale`) and a deterministic per-variant option permutatio
 
 ## Revision history
 
+- 2026-12-01: ordering in Question Settings: the type in the question's type list and Add Question's menu; the Items section renames, moves up and down, removes and adds items, through `exercise.questions {"items"}`. Review fixes: an item renamed and moved with one click keeps its new text; its text applies as it is typed, so closing Question Settings while typing loses nothing.
 - 2026-12-01: review fixes for ordering: the answer written in another mode is kept, hidden, under the rows and comes back; each variant has an order of its own while there are orders enough, the same on every platform (64-bit arithmetic, also in the web build); options become items in the order the teacher wrote them, whatever the variant shows; `exercise.questions` converts to the `type` given.
 - 2026-12-01: ordering questions (`ordering`, *ordinamento*): items shuffled per exercise, question and variant behind empty boxes, the right positions in the corrected copy, the letters in the right order in the results summary and the pack's synoptic table; `items` in `exercise.insert`, `exercise.addQuestion` and `exercise.questions`; conversion to and from multiple choice.
 - 2026-11-30: `exercise.questions` reports `inline` for a multiple choice: a true or false statement answered on its line, told from True and False written as options of their own (which shuffle and take notes).
