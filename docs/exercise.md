@@ -591,6 +591,43 @@ for (its exercise deleted, its setting off, or another exercise put in between) 
 exercise that asks for one gets it back right after it. The selection stays on its text when a
 table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs`).
 
+## Summary by variant
+
+The document can also have a **summary by variant**, for the corrected copy: one table with a row
+for each result of each exercise and a column for each variant, the same synopsis the assessment
+pack's Teacher Key ends with (*Multi-variant answer key*), but in the document and kept up to
+date. `exercise.variantSummary {"on": true}` puts it after the last exercise (after that
+exercise's results table when it has one, before the results summary, which stays at the very
+end), `{"on": false}` takes it away, each in one undo step; without `on` the command only reads it
+→ `{"on", "variants": ["A", "B"], "rows": [{"exercise", "question", "symbol", "values": {"A": "2.5",
+"B": "2"}, "unit"}], "omitted"}`.
+
+| Esercizio | Domanda | Simbolo | Fila A | Fila B | Unità |
+|---|---|---|---|---|---|
+| Esercizio 1 | a) | a | 2,5 | 2 | m/s² |
+| | b) | s | 125 | 100 | m |
+| Esercizio 2 | a) | A | 24 | 13,5 | cm² |
+
+- the **columns** are the assessment pack's: as many as the exercise with the most variants has,
+  named after them (two variants named alike are told apart by a number); an exercise with fewer
+  variants gives its last one, one without data the same values in every column;
+- each **row** is what the exercise's results table would show in that variant (question, symbol,
+  value, unit, Question Settings' result format and the decimal comma included): the values are
+  worked out in a copy of the document made in memory with the variant active in every exercise,
+  so the variants shown in the document **don't change**; when the variants give a result in
+  different units, each value carries its own and the unit column is empty;
+- it is **rebuilt with the results summary**: other data, another working or another result
+  format, and every column follows; the headings are in the document's language;
+- it belongs to the **corrected copy**: when every exercise hides its solution (`exercise.show
+  {"solution": false}`, the students' copy) it is hidden text, and it is left as it is until the
+  solutions are shown again.
+
+The table sits in a block content control tagged `strix:variantSummary` whose content can't be
+edited: a heading paragraph (*Riepilogo per variante*) opens it, the table follows, an empty
+paragraph closes it. The control is the setting: a saved document (.docx too) opens with it, still
+kept up to date; deleted whole, the summary is off. Moved elsewhere, it goes back after the last
+exercise. Word sees an ordinary table (`cmd/exercise/variant_summary.rs`).
+
 ## Commands
 
 | Id | Does |
@@ -609,6 +646,7 @@ table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs
 | `exercise.grid` | graph paper after the questions (`{"exercise"?: n, "on"?: bool}` and graph.set's parameters but `background`; in a series every exercise) |
 | `exercise.scores` | the scores table: insert or remove it (`{"on"}`), add, remove or rename a criterion (`{"add"}`, `{"remove": n}`, `{"rename": n, "name"}`), set points (`{"exercise": n, "criterion": n, "points"}`) → `{"on", "criteria", "points", "exercises"}` |
 | `exercise.resultsTable` | an exercise's results table: turn it on or off (`{"exercise"?: n, "on"?: bool}`) → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}], "omitted"}` |
+| `exercise.variantSummary` | the document's summary by variant: turn it on or off (`{"on"?: bool}`) → `{"on", "variants", "rows": [{"exercise", "question", "symbol", "values": {variant: value}, "unit"}], "omitted"}` |
 | `exercise.frontispiece` | add or remove the frontispiece (`{"on"?: bool}`) → `{"on"}` |
 | `exercise.data` | the data and variants of an exercise, with per-item errors |
 | `exercise.setData` | replace the data and variants (`{"exercise"?, "data": {"items", "variants", "active"}}`) |
@@ -633,8 +671,7 @@ table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs
 
 ## Next
 
-- A check against expected values; a summary per variant in the document (the assessment pack's Teacher Key already has a
-  synoptic table of every variant); statement data recalled into the solution as values.
+- A check against expected values; statement data recalled into the solution as values.
 
 (Worked steps under a result, listed here before, are calc's Show Steps: [calc.md](calc.md).)
 
@@ -669,6 +706,7 @@ same commands the ribbon runs (`crates/engine/src/sample_calc.rs`), as the sampl
 
 ## Revision history
 
+- 2026-12-01: summary by variant (`exercise.variantSummary`, `strix:variantSummary`): a table after the last exercise with a row per result and a column per variant, worked out in memory without changing the active variants, rebuilt with the results summary, hidden in the students' copy, kept in .docx.
 - 2026-12-01: results table per exercise (`exercise.resultsTable`, `strix:resultsTable`): a row per result of each question (question, symbol, value, unit), rebuilt with the results summary, hidden with the solution, kept in .docx.
 - 2026-11-30: units per variant, review: an empty unit is the variant's own (`50 %` rewritten without the `%` was `0.5 %`); a reciprocal unit written whole (`n = 2 1/cm³`) is read as the unit, not as `2 1` per `/cm³`; converted values keep 15 significant digits (12 lost digits) and read back as written (`2·10^-6`); adding or removing a variant no longer gives a datum `units: null`, which `exercise.setData` refused.
 - 2026-11-30: Question Settings, from review: True and False written as options on lines of their own keep Options (shuffling, teacher notes), which they use, and say the student ticks among the options (`exercise.questions` reports `inline` for a statement answered on its line); the answer space's and result format's boxes (number boxes, style and rounding lists, the colour) keep to the boxes' column in a narrow pane instead of their own widths (the style list was 130 points wide whatever the column), and the form is never wider than the pane.
