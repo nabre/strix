@@ -554,6 +554,8 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
     // Every change of this frame, in order: a box left by a click on a button gives its text in
     // the same frame as the button's click.
     let mut edits = Vec::new();
+    // Where the history stood before the item being typed in changed: its typing is one undo step.
+    let mut live = None;
     let n = items.len().min(MAX_ITEMS);
     let signs = ui.data(|d| d.get_temp::<f32>(signs_w_id())).unwrap_or(SIGNS_W);
     let w = item_box_w(ui.available_width(), signs, ui.spacing().item_spacing.x);
@@ -567,10 +569,15 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
             });
             let typed = ui.allocate_ui_with_layout(egui::vec2(w, row_h), near, |ui| {
                 ui.set_width(w);
-                draft_box(ui, ("exercise_ordering_item", ex, k, j), number.inner, item, true, false)
+                item_box(app, ui, ("exercise_ordering_item", ex, k, j), number.inner, item)
             });
-            if let Some(text) = typed.inner {
-                edits.push(ItemEdit::Rename(j, text));
+            match typed.inner {
+                Some(Typed::Live(text)) => {
+                    live = live.or(ui.data(|d| d.get_temp::<u64>(typing_mark_id(ex, k, j))));
+                    edits.push(ItemEdit::Rename(j, text));
+                }
+                Some(Typed::Left(text)) => edits.push(ItemEdit::Rename(j, text)),
+                None => {}
             }
             let up = sign_button(ui, j > 0, "▲", tl!("Move Up"));
             let down = sign_button(ui, j + 1 < n, "▼", tl!("Move Down"));
@@ -615,7 +622,56 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
     }
     if let Some(next) = apply_item_edits(&items, &edits) {
         set(app, json!({"items": next}));
+        if let Some(mark) = live {
+            app.session.merge_undo_since(mark);
+        }
     }
+}
+
+/// What an item's box gives: its text as it is typed, or what is left in it when it is left.
+enum Typed {
+    Live(String),
+    Left(String),
+}
+
+/// Where the history stood when the typing in an item's box began (0-based question and item).
+fn typing_mark_id(ex: u64, k: usize, j: usize) -> egui::Id {
+    egui::Id::unique(("exercise_ordering_typing", ex, k, j))
+}
+
+/// An item's box. Its text is applied as it is typed ([`Typed::Live`], one undo step for the
+/// whole typing), not when the box is left: closing Question Settings from the ribbon, which runs
+/// before the pane, takes the box away before it can be left, and the text was lost (blocker 2
+/// in review). An emptied box is left alone while it is typed in (the row would go from under the
+/// cursor) and removes its item once it is left ([`Typed::Left`]).
+fn item_box(app: &WordApp, ui: &mut Ui, key: (&str, u64, usize, usize), label: egui::Id, current: &str) -> Option<Typed> {
+    let (_, ex, k, j) = key;
+    let buffer = egui::Id::unique(key);
+    let mark = typing_mark_id(ex, k, j);
+    let mut text = ui.data(|d| d.get_temp::<String>(buffer)).unwrap_or_else(|| current.to_string());
+    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY)).labelled_by(label);
+    let mut typed = None;
+    if r.changed() {
+        ui.data_mut(|d| {
+            d.insert_temp(buffer, text.clone());
+            if d.get_temp::<u64>(mark).is_none() {
+                d.insert_temp(mark, app.session.undo_mark());
+            }
+        });
+        if !text.trim().is_empty() {
+            typed = Some(Typed::Live(text.clone()));
+        }
+    }
+    if r.lost_focus() && text.trim().is_empty() {
+        typed = Some(Typed::Left(text));
+    }
+    if !r.has_focus() {
+        ui.data_mut(|d| {
+            d.remove::<String>(buffer);
+            d.remove::<u64>(mark);
+        });
+    }
+    typed
 }
 
 /// A small heading inside the settings card.
@@ -1058,6 +1114,55 @@ mod tests {
         h.query_all_by_label(tl!("Move Up")).nth(1).unwrap().click();
         h.run_steps(3);
         assert_eq!(quiz_question(&mut h)["items"], json!(["Ultimo", "Primo"]));
+    }
+
+    /// Found in review (blocker 2): an item's text changed and Question Settings closed from the
+    /// ribbon (which runs before the pane, so its box is gone before it is left) came back with
+    /// the old text. The text is applied as it is typed, so closing loses nothing; the typing is
+    /// one undo step.
+    #[test]
+    fn closing_question_settings_keeps_an_item_being_renamed() {
+        use egui::accesskit::Role;
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Intro")), crate::Services::default());
+        app.run(
+            "exercise.insert",
+            json!({"kind": "open", "questions": [{"text": "Order the steps", "type": "ordering", "items": ["Primo", "Secondo"]}]}),
+        )
+        .unwrap();
+        app.run("view.questionsPane", json!({})).unwrap();
+        // As the window does: the pane drawn while it is open.
+        let mut fonts = false;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(600.0, 900.0)).build_ui_state(
+            move |ui, app: &mut WordApp| {
+                if !fonts {
+                    crate::theme::install_fonts(ui.ctx());
+                    fonts = true;
+                } else if app.session.view.questions_pane {
+                    super::pane(app, ui);
+                }
+            },
+            app,
+        );
+        h.ctx.data_mut(|d| d.insert_temp(super::open_id(1, 0), true));
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, "2.").click();
+        h.run_steps(3);
+        h.key_press(egui::Key::End);
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::TextInput, "2.").type_text(" passo");
+        h.run_steps(1);
+        // The ribbon's Question Settings button, before the pane is drawn again.
+        h.state_mut().run("view.questionsPane", json!({})).unwrap();
+        h.run_steps(3);
+        assert!(h.query_by_role_and_label(Role::TextInput, "2.").is_none(), "the pane is closed");
+        assert_eq!(quiz_question(&mut h)["items"], json!(["Primo", "Secondo passo"]));
+        h.state_mut().run("view.questionsPane", json!({})).unwrap();
+        h.run_steps(3);
+        assert_eq!(h.get_by_role_and_label(Role::TextInput, "2.").accesskit_node().value().as_deref(), Some("Secondo passo"));
+        assert_eq!(quiz_question(&mut h)["items"], json!(["Primo", "Secondo passo"]));
+        // Typed letter by letter, the new text undoes in one step.
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(quiz_question(&mut h)["items"], json!(["Primo", "Secondo"]));
     }
 
     /// An ordering question's items, in a narrow pane too: every box and button stays inside it,
