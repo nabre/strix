@@ -4128,3 +4128,84 @@ structure	Values at the ends of the stretch and at M's extremes:	Valeurs aux ext
 	Round the result to a multiple of this: 0.05, 0.5 cm; empty: by the decimal places	Arrondit le résultat à un multiple de cette valeur : 0,05, 0,5 cm ; vide : selon les décimales
 	The student works it out in the blank answer space and writes the result on the answer line; the corrected copy shows your working and its result, calculated with the exercise's data.	L'élève fait le calcul dans l'espace de réponse vierge et écrit le résultat sur la ligne de réponse ; la copie corrigée montre votre calcul et son résultat, calculé avec les données de l'exercice.
 	The student draws in the blank answer space; the corrected copy shows your CAD drawing in it.	L'élève dessine dans l'espace de réponse vierge ; la copie corrigée y montre votre dessin CAO.
+# Strix (2026-12-01): CAD constraints and driving dimensions, ordering questions, results table.
+	Results Table	Tableau des résultats
+	Ordering	Mise en ordre
+	The student writes each item's position in the box in front of it, the items shuffled; the corrected copy writes the right positions. Write the items here in the right order.	L'élève écrit la position de chaque élément dans la case placée devant, les éléments étant mélangés ; la copie corrigée indique les bonnes positions. Écrivez ici les éléments dans le bon ordre.
+	Items	Éléments
+	No item yet: write the first one below.	Aucun élément pour l'instant : écrivez le premier ci-dessous.
+	Remove Item	Supprimer l'élément
+	New Item	Nouvel élément
+	Add Item	Ajouter l'élément
+	Add the item written above at the end of the list	Ajouter l'élément écrit ci-dessus à la fin de la liste
+	the answer holds a table, which an ordering question can't keep: move or delete the table first	la réponse contient un tableau, qu'une question de mise en ordre ne peut pas conserver : déplacez ou supprimez d'abord le tableau
+	Add CAD Constraint	Ajouter une contrainte CAO
+	CAD Constraints	Contraintes CAO
+	Set CAD Constraint	Définir une contrainte CAO
+	Remove CAD Constraint	Supprimer une contrainte CAO
+	Constraints	Contraintes
+	Constraint	Contrainte
+	Show\nConstraints	Afficher les\ncontraintes
+	Show the constraints' symbols beside the geometry (never printed)	Afficher les symboles des contraintes à côté de la géométrie (jamais imprimés)
+	Parallel	Parallèle
+	Coincident	Coïncident
+	Equal	Égal
+	Fix	Fixer
+	Horizontal constraint: a line, or two points, kept level	Contrainte horizontale : une ligne ou deux points maintenus à l'horizontale
+	Vertical constraint: a line, or two points, kept plumb	Contrainte verticale : une ligne ou deux points maintenus à la verticale
+	Parallel constraint: two lines kept parallel	Contrainte de parallélisme : deux lignes maintenues parallèles
+	Perpendicular constraint: two lines kept at a right angle	Contrainte de perpendicularité : deux lignes maintenues à angle droit
+	Coincident constraint: two points together, or a point on a line or circle	Contrainte de coïncidence : deux points confondus, ou un point sur une ligne ou un cercle
+	Tangent constraint: a line and a circle, or two circles, touching	Contrainte de tangence : une ligne et un cercle, ou deux cercles, tangents
+	Equal constraint: two lines of the same length, or two circles of the same radius	Contrainte d'égalité : deux lignes de même longueur, ou deux cercles de même rayon
+	Fix constraint: a point or an object held where it is	Contrainte fixe : un point ou un objet maintenu à sa position
+	Driving distance: two points, a point and a line, or a line's length; a number or a parameter	Distance pilotante : deux points, un point et une ligne, ou la longueur d'une ligne ; un nombre ou un paramètre
+	Driving radius: a circle or arc; a number or a parameter	Rayon pilotant : un cercle ou un arc ; un nombre ou un paramètre
+	Driving angle: a line from the x axis, or two lines; degrees or a parameter	Angle pilotant : une ligne par rapport à l'axe x, ou deux lignes ; degrés ou un paramètre
+	Constraint: pick the geometry	Contrainte : choisissez la géométrie
+	Horizontal: pick a line, or its first point	Horizontale : choisissez une ligne ou son premier point
+	Horizontal: pick the second point	Horizontale : choisissez le deuxième point
+	Vertical: pick a line, or its first point	Verticale : choisissez une ligne ou son premier point
+	Vertical: pick the second point	Verticale : choisissez le deuxième point
+	Parallel: pick the first line	Parallèle : choisissez la première ligne
+	Parallel: pick the line to keep parallel to it	Parallèle : choisissez la ligne à maintenir parallèle
+	Perpendicular: pick the first line	Perpendiculaire : choisissez la première ligne
+	Perpendicular: pick the second line	Perpendiculaire : choisissez la deuxième ligne
+	Coincident: pick a point, or the line or circle a point goes on	Coïncident : choisissez un point, ou la ligne ou le cercle sur lequel placer un point
+	Coincident: pick the other point, or the line or circle it goes on	Coïncident : choisissez l'autre point, ou la ligne ou le cercle sur lequel il se place
+	Coincident: pick the point that goes on it	Coïncident : choisissez le point qui s'y place
+	Tangent: pick a line, circle or arc	Tangente : choisissez une ligne, un cercle ou un arc
+	Tangent: pick the circle or arc it touches	Tangente : choisissez le cercle ou l'arc qu'elle touche
+	Tangent: pick the line, circle or arc it touches	Tangente : choisissez la ligne, le cercle ou l'arc qu'il touche
+	Equal: pick a line, circle or arc	Égal : choisissez une ligne, un cercle ou un arc
+	Equal: pick the line of the same length	Égal : choisissez la ligne de même longueur
+	Equal: pick the circle or arc of the same radius	Égal : choisissez le cercle ou l'arc de même rayon
+	Fix: pick a point or an object to hold where it is	Fixer : choisissez un point ou un objet à maintenir à sa position
+	Distance: pick a point or a line	Distance : choisissez un point ou une ligne
+	Distance: pick the second point, or a line	Distance : choisissez le deuxième point ou une ligne
+	Distance: pick a point (Enter: the line's length)	Distance : choisissez un point (Entrée : longueur de la ligne)
+	Radius: pick a circle or arc	Rayon : choisissez un cercle ou un arc
+	Angle: pick a line	Angle : choisissez une ligne
+	Angle: pick the second line (Enter: from the x axis)	Angle : choisissez la deuxième ligne (Entrée : par rapport à l'axe x)
+	start	début
+	end	fin
+	centre	centre
+	point	point
+	segment	segment
+	vertex	sommet
+	Type a number or a parameter of the calculations	Saisissez un nombre ou un paramètre des calculs
+	type the value, a number or a parameter of the calculations (L, b/2)	saisissez la valeur, un nombre ou un paramètre des calculs (L, b/2)
+	Enter keeps	Entrée conserve
+	Type the value, or press Enter to keep the measured one	Saisissez la valeur ou appuyez sur Entrée pour conserver la valeur mesurée
+	Nothing there that this constraint takes	Rien à cet endroit que cette contrainte accepte
+	Type the value: this geometry has no measure	Saisissez la valeur : cette géométrie n'a pas de mesure
+	Constraints in conflict	Contraintes en conflit
+	not added, nothing moved	non ajoutée, rien n'a bougé
+	Constraints: solved	Contraintes : résolues
+	Constraints not met	Contraintes non respectées
+	Met	Respectée
+	Not met	Non respectée
+	Delete constraint	Supprimer la contrainte
+	Remove the constraint (Del); the geometry stays where it is	Supprimer la contrainte (Suppr) ; la géométrie reste à sa place
+	A value takes a number or a parameter of the calculations (L, b/2)	La valeur accepte un nombre ou un paramètre des calculs (L, b/2)
+	Drive the value by a parameter of the calculations	Piloter la valeur par un paramètre des calculs
