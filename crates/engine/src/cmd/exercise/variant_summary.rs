@@ -842,6 +842,44 @@ mod tests {
         assert_eq!(blocks(&s).len(), 1);
     }
 
+    /// The Teacher Key's Multi-Variant Synoptic Table as `file.exportPack` builds it: its cells.
+    fn teacher_key_synopsis(s: &Session) -> Vec<Vec<String>> {
+        let names = pack::collect_variant_names(s);
+        let cols: Vec<_> = (0..names.len()).map(|vi| pack::synoptic_column(s, vi)).collect();
+        let teacher = pack::teacher_key(s, &names, &cols);
+        // The synoptic table comes last, after the summary by variant when there is one.
+        teacher.doc.body.iter().rev().find_map(|b| if let Block::Table(t) = &**b { Some(shape(t).0) } else { None }).unwrap()
+    }
+
+    /// From review, blocker 3 (criterion 4): the Teacher Key's synoptic table has the same cells
+    /// with the summary on as with it off, A and B each with its own values, those the summary shows.
+    #[test]
+    fn the_teacher_keys_synopsis_is_unchanged() {
+        let mut s = test();
+        let off = teacher_key_synopsis(&s);
+        let r = run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        let on = teacher_key_synopsis(&s);
+        assert_eq!(on, off);
+        let header = &on[0];
+        assert_eq!(header.len(), 3, "{header:?}");
+        assert!(header[1].ends_with(" A") && header[2].ends_with(" B"), "{header:?}");
+        assert!(on.iter().skip(1).any(|row| row[1] != row[2]), "A and B differ: {on:?}");
+        // Each calculation's value in its variant's column, on its question's row.
+        let num = numbering::current(&s);
+        let mut checked = 0;
+        for row in r["rows"].as_array().unwrap().iter().filter(|row| row["symbol"] != "") {
+            let e = usize::try_from(row["exercise"].as_u64().unwrap() - 1).unwrap();
+            let label = format!("{} {}", num.label(e), row["question"].as_str().unwrap());
+            let line = on.iter().find(|l| l[0] == label).unwrap_or_else(|| panic!("{label} in {on:?}"));
+            for (k, name) in ["A", "B"].iter().enumerate() {
+                let value = row["values"][name].as_str().unwrap();
+                assert!(line[k + 1].contains(&format!("= {value} ")), "{label} {name}: {value} in {line:?}");
+            }
+            checked += 1;
+        }
+        assert!(checked >= 4, "{r}");
+    }
+
     #[test]
     fn hostile_params_never_panic() {
         let mut s = Session::new(Document::new());
