@@ -22,34 +22,57 @@ const EMPTY_ROW: &str = "…";
 
 /// The order the items are shown in for `data`'s active variant: `order[row]` is the item
 /// (0-based, in the right order) on that row. Never the right order with two items or more,
-/// so the students' copy gives nothing away.
+/// so the students' copy gives nothing away; and each variant has an order of its own while
+/// there are orders enough (three items have five besides the right one: variants A to E
+/// differ, F repeats A).
 ///
-/// The same on every platform: the seed and the arithmetic are 64-bit whatever `usize` is, so
-/// the web build (32-bit WebAssembly) regenerates the rows of a .docx exactly as the desktop
-/// printed them.
+/// The question's orders form one deterministic sequence, drawn from the exercise and the
+/// question (the right order and repeats left out); variant `k` takes the `k`-th. The same on
+/// every platform: the seed and the arithmetic are 64-bit whatever `usize` is, so the web build
+/// (32-bit WebAssembly) regenerates the rows of a .docx exactly as the desktop printed them.
 pub(in crate::cmd::exercise) fn order(data: &ExerciseData, ex: usize, question: usize, count: usize) -> Vec<usize> {
-    let name = data.variants.get(data.active).map_or("A", String::as_str);
-    let mut perm: Vec<usize> = (0..count).collect();
+    let identity: Vec<usize> = (0..count).collect();
     if count < 2 {
-        return perm;
+        return identity;
     }
-    let mut rng = seed(wide(ex), wide(question), name);
-    shuffle(&mut perm, &mut rng);
-    if perm.iter().copied().eq(0..count) {
-        perm.rotate_left(1 + data.active % (count - 1));
+    // The orders besides the right one: count! − 1 (more than any number of variants from 5 on).
+    let others = (2..=count).try_fold(1usize, |f, k| f.checked_mul(k)).map_or(usize::MAX, |f| f - 1);
+    let want = (data.active % MAX_VARIANT_ORDERS) % others;
+    let mut rng = seed(wide(ex), wide(question));
+    let mut found: Vec<Vec<usize>> = Vec::with_capacity(want.saturating_add(1));
+    // Bounded: a few draws per order is plenty (the last of 23 orders of four items takes ~90
+    // draws in all); past the bound a rotation, still not the right order, stands in.
+    for _ in 0..MAX_DRAWS {
+        let mut perm = identity.clone();
+        shuffle(&mut perm, &mut rng);
+        if perm == identity || found.contains(&perm) {
+            continue;
+        }
+        if found.len() == want {
+            return perm;
+        }
+        found.push(perm);
     }
+    let mut perm = identity;
+    perm.rotate_left(1 + want % (count - 1));
     perm
 }
+
+/// Variants told apart by their order: more than the variants an exercise has (A to Z).
+const MAX_VARIANT_ORDERS: usize = 64;
+
+/// Draws of the sequence of orders before giving up on finding the one wanted.
+const MAX_DRAWS: usize = 20_000;
 
 /// `n` as 64 bits (saturating: never reached, an exercise or question index is small).
 fn wide(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// FNV-1a of the exercise, the question (8 little-endian bytes each) and the variant's name.
-fn seed(ex: u64, question: u64, variant: &str) -> u64 {
+/// FNV-1a of the exercise and the question, 8 little-endian bytes each.
+fn seed(ex: u64, question: u64) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in ex.to_le_bytes().into_iter().chain(question.to_le_bytes()).chain(variant.bytes()) {
+    for b in ex.to_le_bytes().into_iter().chain(question.to_le_bytes()) {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -312,8 +335,8 @@ mod tests {
         assert_eq!(order(&a, 0, 0, 1), [0]);
         assert!(order(&a, 0, 0, 0).is_empty());
         // Pinned: computed in 64 bits, so 32-bit WebAssembly gives the same rows.
-        assert_eq!(order(&a, 0, 0, 4), [1, 3, 2, 0], "first exercise, first question, variant A");
-        assert_eq!(order(&b, 0, 0, 4), [0, 3, 2, 1], "variant B");
+        assert_eq!(order(&a, 0, 0, 4), [0, 2, 3, 1], "first exercise, first question, variant A");
+        assert_eq!(order(&b, 0, 0, 4), [3, 0, 2, 1], "variant B");
         // In the document: changing variant reorders the rows; back, the order is the same.
         let mut s = quiz();
         run(
@@ -328,6 +351,37 @@ mod tests {
         assert_ne!(first, second, "variant B shows another order");
         run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 0}));
         assert_eq!(shown_order(&s), first, "variant A's order again");
+    }
+
+    /// Each variant has an order of its own while there are orders enough: three items have
+    /// five besides the right one, so variants A to E all differ (B and C were the same).
+    #[test]
+    fn variants_have_distinct_orders_while_there_are_enough() {
+        let names = ["A", "B", "C", "D", "E", "F"];
+        for (ex, q) in [(0, 0), (0, 1), (2, 5)] {
+            let three: Vec<Vec<usize>> = (0..5).map(|v| order(&data(&names, v), ex, q, 3)).collect();
+            for (i, o) in three.iter().enumerate() {
+                assert!(!o.iter().copied().eq(0..3), "variant {i}: {o:?}");
+                assert!(!three[..i].contains(o), "exercise {ex}, question {q}: variant {i} repeats: {three:?}");
+            }
+            // The sixth variant has to repeat one: the first.
+            assert_eq!(order(&data(&names, 5), ex, q, 3), three[0]);
+            // Four items: 23 orders, enough for 23 variants.
+            let four: Vec<Vec<usize>> = (0..23).map(|v| order(&data(&[], v), ex, q, 4)).collect();
+            for (i, o) in four.iter().enumerate() {
+                assert!(!o.iter().copied().eq(0..4) && !four[..i].contains(o), "variant {i}: {four:?}");
+            }
+            // Many items, all 26 variants.
+            let many: Vec<Vec<usize>> = (0..26).map(|v| order(&data(&[], v), ex, q, 12)).collect();
+            for (i, o) in many.iter().enumerate() {
+                assert!(!o.iter().copied().eq(0..12) && !many[..i].contains(o), "variant {i}");
+            }
+        }
+        // Two items: one order besides the right one, for every variant.
+        assert!((0..6).all(|v| order(&data(&names, v), 0, 0, 2) == [1, 0]));
+        // A hostile active variant stays bounded and still not the right order.
+        let o = order(&data(&names, usize::MAX), 0, 0, 26);
+        assert!(!o.iter().copied().eq(0..26));
     }
 
     /// Criterion 3: the results summary gives the rows' letters in the right order.
