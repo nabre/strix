@@ -42,7 +42,7 @@ pub const TAG_RESULTS_TABLE: &str = "strix:resultsTable";
 const EL: &str = "strix:exerciseResultsTable";
 /// Most result rows one table shows: the document model's limit on a table's rows, less the
 /// header. Results past it are counted in a last row (`+12`) and in the command's `omitted`.
-const MAX_ROWS: usize = wordcraft_doc::table::MAX_ROWS - 1;
+pub(super) const MAX_ROWS: usize = wordcraft_doc::table::MAX_ROWS - 1;
 
 /// One row: the question's label, the result's symbol, value and unit (each possibly empty).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -169,7 +169,7 @@ fn owner(layout: &Layout, i: usize) -> Option<usize> {
 
 /// The selection's ends in the body after `n` top-level blocks were put in at `at`: those at or
 /// after it move down with the text they are in.
-fn shift_inserted(s: &mut Session, at: usize, n: usize) {
+pub(super) fn shift_inserted(s: &mut Session, at: usize, n: usize) {
     for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
         if pos.story != StoryRef::Body {
             continue;
@@ -184,7 +184,7 @@ fn shift_inserted(s: &mut Session, at: usize, n: usize) {
 
 /// The selection's ends in the body after the top-level blocks `from..=to` were taken out: those
 /// after them move up with their text; one inside them goes to the start of what took their place.
-fn shift_removed(s: &mut Session, from: usize, to: usize) {
+pub(super) fn shift_removed(s: &mut Session, from: usize, to: usize) {
     let n = to.saturating_sub(from).saturating_add(1);
     for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
         if pos.story != StoryRef::Body {
@@ -317,7 +317,7 @@ fn shown(rows: &[Row]) -> (&[Row], usize) {
 }
 
 /// The column headings in the exercise's language (told by its words).
-fn headings(w: &super::words::Words) -> [&'static str; 4] {
+pub(super) fn headings(w: &super::words::Words) -> [&'static str; 4] {
     match w.exercise {
         "Esercizio" => [w.question_col, "Simbolo", "Valore", "Unità"],
         "Exercice" => [w.question_col, "Symbole", "Valeur", "Unité"],
@@ -327,7 +327,7 @@ fn headings(w: &super::words::Words) -> [&'static str; 4] {
 }
 
 /// A cell `width` points wide holding `text`, or (`math`) the equation of `text`.
-fn cell(text: &str, align: Align, bold: bool, math: bool, width: f32) -> Cell {
+pub(super) fn cell(text: &str, align: Align, bold: bool, math: bool, width: f32) -> Cell {
     let chr = CharProps { bold: bold.then_some(true), ..CharProps::default() };
     let mut para = if math { Paragraph::new() } else { Paragraph::with_text(text, chr.clone()) };
     if math && !text.is_empty() {
@@ -516,7 +516,7 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
 }
 
 /// The results of every exercise by exercise and question, as the results summary has them.
-fn answers_now(s: &Session, layout: &Layout) -> HashMap<(usize, u32), Vec<String>> {
+pub(super) fn answers_now(s: &Session, layout: &Layout) -> HashMap<(usize, u32), Vec<String>> {
     let opts = crate::cmd::calc::options_now(s);
     let mut answers: HashMap<(usize, u32), Vec<String>> = HashMap::new();
     for (top, question, text) in crate::cmd::calc::answers(s, &opts) {
