@@ -44,6 +44,31 @@ fn transposes_inverts_and_computes_determinants() {
 }
 
 #[test]
+fn transpose_inside_compound_expressions_and_recalculation() {
+    let mut ws = sheet(&["A = ■(1&2@3&4)", "B = ■(5&6@7&8)", "C = A^T·B", "D = 2·A^T", "E = (A^T)", "F = (A·B)^T", "G = A + A^T"]);
+    shows(&mut ws, "C =", "C = ■(26&30@38&44)");
+    shows(&mut ws, "D =", "D = ■(2&6@4&8)");
+    shows(&mut ws, "E =", "E = ■(1&3@2&4)");
+    shows(&mut ws, "F =", "F = ■(19&43@22&50)");
+    shows(&mut ws, "G =", "G = ■(2&5@5&8)");
+    let shown = ws.eval_statement("A^T·B =");
+    assert_eq!(shown.error, None);
+    let text = shown.display.expect("A^T·B display");
+    assert_eq!(text, "A^T·B = ■(26&30@38&44)");
+    shows(&mut ws, &text, &text);
+    let scaled = ws.eval_statement("2·A^T =");
+    assert_eq!(scaled.error, None);
+    let scaled_text = scaled.display.expect("2·A^T display");
+    assert_eq!(scaled_text, "2·A^T = ■(2&6@4&8)");
+    shows(&mut ws, &scaled_text, &scaled_text);
+    // Scalar exponentiation still treats T as an unknown.
+    let mut scalar = sheet(&["x = 2"]);
+    let solved = scalar.eval_statement("x^T = 8");
+    assert_eq!(solved.error, None);
+    assert_eq!(solved.display.as_deref(), Some("x^T = 8 ⇒ T = 3"));
+}
+
+#[test]
 fn matrix_products_and_inverse_preserve_units() {
     let mut sheet = sheet(&["F = ■(1 kN&2 kN@3 kN&4 kN)", "v = ■(2@3)", "L = ■(1&0@0&1) m"]);
     let Value::Vector(v) = sheet.eval_expr("F·v").unwrap() else { panic!("expected a vector") };

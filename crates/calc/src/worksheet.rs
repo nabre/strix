@@ -5,9 +5,7 @@ use crate::format::{format_number, is_quantity, render, render_nodes};
 use crate::lexer::{Tok, Token, lex, scripted_at, scripted_names};
 use crate::parser::{BinOp, Expr, Func, parse, parse_scope};
 use crate::quantity::{Dim, Quantity, finite};
-use crate::solve::{
-    AbsPlan, QuadraticPlan, SymbolicKind, free_names, free_names_where, inline_calls, isolate, isolate_steps, numeric, solve_symbolic,
-};
+use crate::solve::{AbsPlan, QuadraticPlan, SymbolicKind, free_names, inline_calls, isolate, isolate_steps, numeric, solve_symbolic};
 use crate::units::{TEMPERATURE_DIM, affine, auto_unit, constant, dim_name, unit};
 use crate::{CalcError, MAX_INPUT_CHARS};
 
@@ -699,6 +697,9 @@ impl Worksheet {
             Expr::Bin(BinOp::Mul, a, b) => Some(merge(self.unit_powers(a, units, depth + 1)?, self.unit_powers(b, units, depth + 1)?, 1)),
             Expr::Bin(BinOp::Div, a, b) => Some(merge(self.unit_powers(a, units, depth + 1)?, self.unit_powers(b, units, depth + 1)?, -1)),
             Expr::Bin(BinOp::Pow, a, n) => {
+                if self.transpose_base(e).is_some() {
+                    return self.unit_powers(a, units, depth + 1);
+                }
                 let k = match &**n {
                     Expr::Num(v) if v.fract() == 0.0 && v.abs() <= 12.0 => *v as i32,
                     Expr::Neg(inner) => match **inner {
@@ -1316,7 +1317,7 @@ impl Worksheet {
                 Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| walk(ws, a, skip, out, depth + 1)),
                 Expr::Nary(n) if matches!(n.op, '∑' | '∏') => {
                     let mut names = Vec::new();
-                    free_names_where(e, &|n| ws.scope.get(n).is_some(), &mut names);
+                    ws.free_names_in(e, &mut names);
                     let known = names.iter().all(|n| Some(n.as_str()) != skip)
                         && names.iter().any(|v| Some(v) != n.var.as_ref() && matches!(ws.scope.get(v), Some(Value::Vector(_))));
                     match eval(e, &ws.scope, Names::Worksheet).ok().filter(|_| known) {
@@ -1440,7 +1441,7 @@ impl Worksheet {
     /// True when `expr` reads a parameter other than `x` (`h·r`, not `3 m·5 m`).
     fn reads_parameter(&self, expr: &Expr, x: &str) -> bool {
         let mut names = Vec::new();
-        free_names_where(expr, &|n| self.scope.get(n).is_some(), &mut names);
+        self.free_names_in(expr, &mut names);
         names.iter().any(|n| n != x && self.scope.get(n).is_some())
     }
 
@@ -1610,6 +1611,101 @@ impl Worksheet {
         unit(&asked).is_some_and(|q| q.dim.is_dimensionless()).then_some(asked)
     }
 
+    /// When `expr` is a matrix transpose `base^T`, returns `base`.
+    fn transpose_base<'e>(&self, expr: &'e Expr) -> Option<&'e Expr> {
+        let Expr::Bin(BinOp::Pow, base, exponent) = expr else {
+            return None;
+        };
+        if !matches!(exponent.as_ref(), Expr::Name(n) if n == "T") {
+            return None;
+        }
+        self.is_matrix_base(base, 0).then_some(base.as_ref())
+    }
+
+    /// True when `expr` denotes a matrix value in the current scope.
+    fn is_matrix_base(&self, expr: &Expr, depth: usize) -> bool {
+        if depth > crate::MAX_DEPTH {
+            return false;
+        }
+        match expr {
+            Expr::Call(Func::Matrix, _) => true,
+            Expr::Name(n) => matches!(self.scope.get(n), Some(Value::Matrix(_))),
+            Expr::Neg(inner) => self.is_matrix_base(inner, depth + 1),
+            Expr::Bin(BinOp::Add | BinOp::Sub, l, r) => self.is_matrix_base(l, depth + 1) || self.is_matrix_base(r, depth + 1),
+            Expr::Bin(BinOp::Div | BinOp::Pow, base, _) => self.is_matrix_base(base, depth + 1),
+            Expr::Bin(BinOp::Mul, l, r) => {
+                let left = self.is_matrix_base(l, depth + 1);
+                let right = self.is_matrix_base(r, depth + 1);
+                if !left && !right {
+                    return false;
+                }
+                if right {
+                    return true;
+                }
+                // `Matrix · Vector` produces a vector, not a matrix.
+                match eval(expr, &self.scope, Names::Worksheet) {
+                    Ok(v) => matches!(v, Value::Matrix(_)),
+                    Err(_) => {
+                        !matches!(r.as_ref(), Expr::Vector(_))
+                            && !matches!(r.as_ref(), Expr::Name(n) if matches!(self.scope.get(n), Some(Value::Vector(_))))
+                    }
+                }
+            }
+            Expr::Apply(_, _) | Expr::Call(Func::Cases, _) => matches!(eval(expr, &self.scope, Names::Worksheet), Ok(Value::Matrix(_))),
+            _ => false,
+        }
+    }
+
+    /// Free names of `expr` in the current scope, ignoring the `T` operator of matrix transposes.
+    fn free_names_in(&self, expr: &Expr, out: &mut Vec<String>) {
+        fn walk(ws: &Worksheet, expr: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>, depth: usize) {
+            if depth > crate::MAX_DEPTH {
+                return;
+            }
+            if let Some(base) = ws.transpose_base(expr) {
+                walk(ws, base, bound, out, depth + 1);
+                return;
+            }
+            match expr {
+                Expr::Num(_) | Expr::Unit(_) => {}
+                Expr::Name(n) => {
+                    let n = match n.split_once('_') {
+                        Some((base, index)) if !base.is_empty() && bound.iter().any(|b| b == index) && ws.scope.get(n).is_none() => base,
+                        _ => n.as_str(),
+                    };
+                    if !bound.iter().any(|b| b == n) && !out.iter().any(|o| o == n) {
+                        out.push(n.to_string());
+                    }
+                }
+                Expr::Neg(e) => walk(ws, e, bound, out, depth + 1),
+                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
+                    walk(ws, a, bound, out, depth + 1);
+                    walk(ws, b, bound, out, depth + 1);
+                }
+                Expr::Call(f, args) if f.is_rounding() => args.iter().take(2).for_each(|a| walk(ws, a, bound, out, depth + 1)),
+                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => {
+                    args.iter().for_each(|a| walk(ws, a, bound, out, depth + 1));
+                }
+                Expr::Nary(n) => {
+                    for e in [&n.from, &n.to].into_iter().flatten() {
+                        walk(ws, e, bound, out, depth + 1);
+                    }
+                    if let Some(var) = &n.var {
+                        if n.from.is_none() && !bound.contains(var) && !out.contains(var) {
+                            out.push(var.clone());
+                        }
+                        bound.push(var.clone());
+                        walk(ws, &n.body, bound, out, depth + 1);
+                        bound.pop();
+                    } else {
+                        walk(ws, &n.body, bound, out, depth + 1);
+                    }
+                }
+            }
+        }
+        walk(self, expr, &mut Vec::new(), out, 0);
+    }
+
     /// The names of an equation that have no value: not parameters, constants or units — except
     /// that a name alone on a side is unknown whenever it is not a parameter (`m = 3 kg` defines
     /// `m` although `m` is also the metre).
@@ -1617,16 +1713,7 @@ impl Worksheet {
         let defined = |n: &str| self.scope.get(n).is_some();
         let mut names = Vec::new();
         for side in [lhs, rhs] {
-            // The T of a literal or named matrix's transpose is an operator.
-            let names_in = match side {
-                Expr::Bin(BinOp::Pow, base, exponent) if matches!(exponent.as_ref(), Expr::Name(n) if n == "T") => match base.as_ref() {
-                    Expr::Call(Func::Matrix, _) => base,
-                    Expr::Name(n) if matches!(self.scope.get(n), Some(Value::Matrix(_))) => base,
-                    _ => side,
-                },
-                _ => side,
-            };
-            free_names_where(names_in, &defined, &mut names);
+            self.free_names_in(side, &mut names);
         }
         let alone = |n: &str| [lhs, rhs].iter().any(|e| matches!(e, Expr::Name(m) if m == n));
         names.retain(|n| {
