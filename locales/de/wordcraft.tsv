@@ -4129,3 +4129,84 @@ structure	Values at the ends of the stretch and at M's extremes:	Werte an den En
 	Round the result to a multiple of this: 0.05, 0.5 cm; empty: by the decimal places	Rundet das Ergebnis auf ein Vielfaches dieses Werts: 0,05, 0,5 cm; leer: nach den Dezimalstellen
 	The student works it out in the blank answer space and writes the result on the answer line; the corrected copy shows your working and its result, calculated with the exercise's data.	Die Schüler rechnen im leeren Antwortfeld und schreiben das Ergebnis auf die Antwortzeile; die korrigierte Fassung zeigt deinen Lösungsweg und sein Ergebnis, berechnet mit den Daten der Aufgabe.
 	The student draws in the blank answer space; the corrected copy shows your CAD drawing in it.	Die Schüler zeichnen im leeren Antwortfeld; die korrigierte Fassung zeigt dort deine CAD-Zeichnung.
+# Strix (2026-12-01): CAD constraints and driving dimensions, ordering questions, results table.
+	Results Table	Ergebnistabelle
+	Ordering	Reihenfolge
+	The student writes each item's position in the box in front of it, the items shuffled; the corrected copy writes the right positions. Write the items here in the right order.	Die Schüler tragen die Position jedes Elements in das Kästchen davor ein, bei gemischter Reihenfolge; die korrigierte Fassung zeigt die richtigen Positionen. Schreib die Elemente hier in der richtigen Reihenfolge.
+	Items	Elemente
+	No item yet: write the first one below.	Noch kein Element: Schreib das erste unten.
+	Remove Item	Element entfernen
+	New Item	Neues Element
+	Add Item	Element hinzufügen
+	Add the item written above at the end of the list	Das oben geschriebene Element am Ende der Liste hinzufügen
+	the answer holds a table, which an ordering question can't keep: move or delete the table first	die Antwort enthält eine Tabelle, die eine Reihenfolgefrage nicht behalten kann: die Tabelle zuerst verschieben oder löschen
+	Add CAD Constraint	CAD-Bedingung hinzufügen
+	CAD Constraints	CAD-Bedingungen
+	Set CAD Constraint	CAD-Bedingung festlegen
+	Remove CAD Constraint	CAD-Bedingung entfernen
+	Constraints	Bedingungen
+	Constraint	Bedingung
+	Show\nConstraints	Bedingungen\nanzeigen
+	Show the constraints' symbols beside the geometry (never printed)	Die Symbole der Bedingungen neben der Geometrie anzeigen (werden nie gedruckt)
+	Parallel	Parallel
+	Coincident	Koinzident
+	Equal	Gleich
+	Fix	Fixieren
+	Horizontal constraint: a line, or two points, kept level	Horizontale Bedingung: eine Linie oder zwei Punkte waagerecht halten
+	Vertical constraint: a line, or two points, kept plumb	Vertikale Bedingung: eine Linie oder zwei Punkte senkrecht halten
+	Parallel constraint: two lines kept parallel	Parallel-Bedingung: zwei Linien parallel halten
+	Perpendicular constraint: two lines kept at a right angle	Lotrecht-Bedingung: zwei Linien im rechten Winkel halten
+	Coincident constraint: two points together, or a point on a line or circle	Koinzidenz-Bedingung: zwei Punkte zusammen oder ein Punkt auf einer Linie oder einem Kreis
+	Tangent constraint: a line and a circle, or two circles, touching	Tangential-Bedingung: eine Linie und ein Kreis oder zwei Kreise, die sich berühren
+	Equal constraint: two lines of the same length, or two circles of the same radius	Gleichheits-Bedingung: zwei Linien gleicher Länge oder zwei Kreise gleichen Radius
+	Fix constraint: a point or an object held where it is	Fixier-Bedingung: einen Punkt oder ein Objekt an seinem Platz halten
+	Driving distance: two points, a point and a line, or a line's length; a number or a parameter	Steuernder Abstand: zwei Punkte, ein Punkt und eine Linie oder die Länge einer Linie; eine Zahl oder ein Parameter
+	Driving radius: a circle or arc; a number or a parameter	Steuernder Radius: ein Kreis oder ein Bogen; eine Zahl oder ein Parameter
+	Driving angle: a line from the x axis, or two lines; degrees or a parameter	Steuernder Winkel: eine Linie zur x-Achse oder zwei Linien; Grad oder ein Parameter
+	Constraint: pick the geometry	Bedingung: Geometrie anklicken
+	Horizontal: pick a line, or its first point	Horizontal: eine Linie oder ihren ersten Punkt anklicken
+	Horizontal: pick the second point	Horizontal: den zweiten Punkt anklicken
+	Vertical: pick a line, or its first point	Vertikal: eine Linie oder ihren ersten Punkt anklicken
+	Vertical: pick the second point	Vertikal: den zweiten Punkt anklicken
+	Parallel: pick the first line	Parallel: die erste Linie anklicken
+	Parallel: pick the line to keep parallel to it	Parallel: die Linie anklicken, die dazu parallel bleiben soll
+	Perpendicular: pick the first line	Lot: die erste Linie anklicken
+	Perpendicular: pick the second line	Lot: die zweite Linie anklicken
+	Coincident: pick a point, or the line or circle a point goes on	Koinzident: einen Punkt oder die Linie bzw. den Kreis anklicken, auf dem ein Punkt liegt
+	Coincident: pick the other point, or the line or circle it goes on	Koinzident: den anderen Punkt oder die Linie bzw. den Kreis anklicken, auf dem er liegt
+	Coincident: pick the point that goes on it	Koinzident: den Punkt anklicken, der darauf liegt
+	Tangent: pick a line, circle or arc	Tangente: eine Linie, einen Kreis oder einen Bogen anklicken
+	Tangent: pick the circle or arc it touches	Tangente: den Kreis oder Bogen anklicken, den sie berührt
+	Tangent: pick the line, circle or arc it touches	Tangente: die Linie, den Kreis oder den Bogen anklicken, die er berührt
+	Equal: pick a line, circle or arc	Gleich: eine Linie, einen Kreis oder einen Bogen anklicken
+	Equal: pick the line of the same length	Gleich: die Linie gleicher Länge anklicken
+	Equal: pick the circle or arc of the same radius	Gleich: den Kreis oder Bogen gleichen Radius anklicken
+	Fix: pick a point or an object to hold where it is	Fixieren: einen Punkt oder ein Objekt anklicken, das an seinem Platz bleibt
+	Distance: pick a point or a line	Abstand: einen Punkt oder eine Linie anklicken
+	Distance: pick the second point, or a line	Abstand: den zweiten Punkt oder eine Linie anklicken
+	Distance: pick a point (Enter: the line's length)	Abstand: einen Punkt anklicken (Eingabe: Länge der Linie)
+	Radius: pick a circle or arc	Radius: einen Kreis oder Bogen anklicken
+	Angle: pick a line	Winkel: eine Linie anklicken
+	Angle: pick the second line (Enter: from the x axis)	Winkel: die zweite Linie anklicken (Eingabe: zur x-Achse)
+	start	Start
+	end	Ende
+	centre	Mittelpunkt
+	point	Punkt
+	segment	Segment
+	vertex	Eckpunkt
+	Type a number or a parameter of the calculations	Eine Zahl oder einen Parameter der Berechnungen eingeben
+	type the value, a number or a parameter of the calculations (L, b/2)	den Wert eingeben, eine Zahl oder einen Parameter der Berechnungen (L, b/2)
+	Enter keeps	Eingabe behält
+	Type the value, or press Enter to keep the measured one	Den Wert eingeben oder Eingabe drücken, um den gemessenen zu behalten
+	Nothing there that this constraint takes	Dort liegt nichts, was diese Bedingung annimmt
+	Type the value: this geometry has no measure	Den Wert eingeben: diese Geometrie hat kein Maß
+	Constraints in conflict	Bedingungen im Konflikt
+	not added, nothing moved	nicht hinzugefügt, nichts verschoben
+	Constraints: solved	Bedingungen: gelöst
+	Constraints not met	Nicht erfüllte Bedingungen
+	Met	Erfüllt
+	Not met	Nicht erfüllt
+	Delete constraint	Bedingung löschen
+	Remove the constraint (Del); the geometry stays where it is	Die Bedingung entfernen (Entf); die Geometrie bleibt an ihrem Platz
+	A value takes a number or a parameter of the calculations (L, b/2)	Ein Wert nimmt eine Zahl oder einen Parameter der Berechnungen (L, b/2)
+	Drive the value by a parameter of the calculations	Den Wert über einen Parameter der Berechnungen steuern
