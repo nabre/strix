@@ -2165,6 +2165,10 @@ impl Worksheet {
         if depth > 64 {
             return;
         }
+        if let Some(base) = self.transpose_base(expr) {
+            self.unit_atoms(base, skip, out, depth + 1);
+            return;
+        }
         match expr {
             Expr::Name(n) if Some(n.as_str()) != skip => {
                 if let (Some(v), Some((_, unit))) = (self.scope.get(n), self.shown_parts(n)) {
@@ -2231,12 +2235,19 @@ impl Worksheet {
     /// `expr` written with the pieces `common_units` changed.
     fn with_common_units(&self, expr: &Expr, changed: &[(&Expr, String)], names: &dyn Fn(&str) -> Option<String>) -> String {
         render_nodes(expr, &|e: &Expr| {
-            changed.iter().find(|(n, _)| std::ptr::eq(*n, e)).map(|(_, t)| t.clone()).or_else(|| match e {
-                Expr::Name(n) => names(n),
-                // A number of the working is written like the results beside it: `1,5` with
-                // decimal commas.
-                Expr::Num(v) if self.opts.decimal_comma && v.is_finite() => Some(format!("{v}").replace('.', ",")),
-                _ => None,
+            changed.iter().find(|(n, _)| std::ptr::eq(*n, e)).map(|(_, t)| t.clone()).or_else(|| {
+                if let Some(base) = self.transpose_base(e) {
+                    let text = self.with_common_units(base, changed, names);
+                    let wrapped = if matches!(base, Expr::Name(_) | Expr::Num(_)) { text } else { format!("({text})") };
+                    return Some(format!("{wrapped}^T"));
+                }
+                match e {
+                    Expr::Name(n) => names(n),
+                    // A number of the working is written like the results beside it: `1,5` with
+                    // decimal commas.
+                    Expr::Num(v) if self.opts.decimal_comma && v.is_finite() => Some(format!("{v}").replace('.', ",")),
+                    _ => None,
+                }
             })
         })
     }

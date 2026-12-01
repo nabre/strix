@@ -69,6 +69,27 @@ fn transpose_inside_compound_expressions_and_recalculation() {
 }
 
 #[test]
+fn transpose_steps_keep_operator_t_even_when_t_is_defined() {
+    let mut ws = Worksheet::new(Options { steps: true, ..Options::default() });
+    for def in ["T = 300 K", "A = ■(1&2@3&4)", "B = ■(5&6@7&8)"] {
+        let r = ws.eval_statement(def);
+        assert_eq!(r.error, None, "{def}");
+    }
+    let transpose = ws.eval_statement("A^T =");
+    assert_eq!(transpose.error, None);
+    let text = transpose.display.expect("A^T display");
+    assert_eq!(text, "A^T = (■(1&2@3&4))^T = ■(1&3@2&4)");
+    shows(&mut ws, &text, &text);
+    shows(&mut ws, "A^T·B =", "A^T·B = (■(1&2@3&4))^T·(■(5&6@7&8)) = ■(26&30@38&44)");
+    shows(&mut ws, "■(1&2@3&4)^T =", "■(1&2@3&4)^T = ■(1&3@2&4)");
+    // Scalar exponentiation still substitutes T when T is defined.
+    let mut scalar = Worksheet::new(Options { steps: true, ..Options::default() });
+    assert_eq!(scalar.eval_statement("x = 2").error, None);
+    assert_eq!(scalar.eval_statement("T = 3").error, None);
+    shows(&mut scalar, "x^T =", "x^T = 2^3 = 8");
+}
+
+#[test]
 fn matrix_products_and_inverse_preserve_units() {
     let mut sheet = sheet(&["F = ■(1 kN&2 kN@3 kN&4 kN)", "v = ■(2@3)", "L = ■(1&0@0&1) m"]);
     let Value::Vector(v) = sheet.eval_expr("F·v").unwrap() else { panic!("expected a vector") };
