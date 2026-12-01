@@ -444,6 +444,30 @@ mod tests {
         assert_eq!(super::super::super::scan(&s).exercises.len(), 1);
     }
 
+    /// From a multiple choice whose options are shuffled, converted while variant B shows them
+    /// in its order: the items are the options in the order the teacher wrote them, and back to
+    /// multiple choice variant A shows that order again.
+    #[test]
+    fn converting_shuffled_options_in_another_variant_keeps_the_written_order() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "exercise.insert", json!({"kind": "choice", "questions": [{"text": "Le fasi", "points": 3, "choices": ITEMS, "correct": "A"}]}));
+        run(
+            &mut s,
+            "exercise.setData",
+            json!({"data": {"items": [{"symbol": "L", "unit": "m", "values": ["1", "2"]}], "variants": ["A", "B"], "active": 0}}),
+        );
+        run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "shuffleChoices": true}));
+        run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 1}));
+        let shown = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_ne!(shown["questions"][0]["choices"], json!(ITEMS), "variant B shuffles: {shown}");
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        assert_eq!(st["questions"][0]["items"], json!(ITEMS), "{st}");
+        run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "choice"}));
+        run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 0}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][0]["choices"], json!(ITEMS), "{st}");
+    }
+
     /// Items set through `exercise.questions` or Add Question: rows added and removed in place,
     /// clipped as options are, at most 26.
     #[test]

@@ -1685,6 +1685,29 @@ pub(super) fn choices(s: &Session, (a, b): (usize, usize)) -> Vec<(String, bool)
         .collect()
 }
 
+/// The options' texts in the order the teacher wrote them (`strix:choiceIdx`), not the order
+/// the active variant shows them in when they are shuffled.
+fn canonical_choice_texts(s: &Session, (a, b): (usize, usize)) -> Vec<String> {
+    if let Some(cs) = super::true_false::choices(s, (a, b)) {
+        return cs.into_iter().map(|(t, _)| t).collect();
+    }
+    let mut found: Vec<(usize, String)> = (a..=b)
+        .filter_map(|i| s.doc.body.get(i).and_then(|b| b.as_para()))
+        .filter(|p| p.props.style.as_deref() == Some(STYLE_CHOICE))
+        .take(MAX_CHOICES)
+        .enumerate()
+        .map(|(shown, p)| {
+            let idx = span(p, TAG_BOX).and_then(|(at, _)| match p.object_at(at) {
+                Some(InlineObject::ControlStart { control }) => super::items_ext::read_choice_idx(control),
+                _ => None,
+            });
+            (idx.unwrap_or(shown), choice_text(p))
+        })
+        .collect();
+    found.sort_by_key(|(idx, _)| *idx);
+    found.into_iter().map(|(_, t)| t).collect()
+}
+
 /// The optional teacher diagnostic rationale stored on each option in `(a, b)`.
 pub(super) fn rationales_of(s: &Session, (a, b): (usize, usize)) -> Vec<Option<String>> {
     if let Some(rs) = super::true_false::rationales(s, (a, b)) {
@@ -2244,7 +2267,7 @@ pub(super) fn set_mode(s: &mut Session, v: &Value) -> CmdResult {
     set.true_false = new_mode == Mode::Choice && want_tf;
     // From multiple choice to ordering, the options become the items.
     if new_mode == Mode::Ordering && old_mode == Mode::Choice {
-        let from_options = clip_items(choices(s, (a, b)).iter().map(|(t, _)| t.as_str()));
+        let from_options = clip_items(canonical_choice_texts(s, (a, b)).iter().map(String::as_str));
         if !from_options.is_empty() {
             set.items = from_options;
         }
