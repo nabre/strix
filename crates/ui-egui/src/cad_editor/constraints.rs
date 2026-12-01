@@ -501,13 +501,14 @@ fn distance(p: Pt, g: &Geo) -> f64 {
 
 /// The geometry under `p` (within `tol`) a pick of these classes takes: a point when one is
 /// that near, else the nearest line or circle; Fix also takes any other object whole.
-fn pick(d: &Drawing, p: Pt, tol: f64, accept: impl Fn(Class) -> bool) -> Option<(String, Class)> {
+fn pick(d: &Drawing, p: Pt, tol: f64, picked: &[(String, Class)], accept: impl Fn(Class) -> bool) -> Option<(String, Class)> {
+    let already_picked = |reference: &str| picked.iter().any(|(r, _)| r == reference);
     let mut best_point: Option<(f64, String)> = None;
     let mut best_curve: Option<(f64, String, Class)> = None;
     for i in (0..d.entities.len()).filter(|&i| d.selectable(i)) {
         for (r, g) in parts(d, i) {
             let class = g.class();
-            if !accept(class) {
+            if !accept(class) || already_picked(&r) {
                 continue;
             }
             let dist = distance(p, &g);
@@ -531,7 +532,8 @@ fn pick(d: &Drawing, p: Pt, tol: f64, accept: impl Fn(Class) -> bool) -> Option<
         return Some((r, class));
     }
     if accept(Class::W) {
-        let whole = |i: usize| d.entities.get(i).map(|e| write_ref(&e.id, None)).filter(|r| matches!(geo(d, r), Some(Geo::Whole(_))));
+        let whole =
+            |i: usize| d.entities.get(i).map(|e| write_ref(&e.id, None)).filter(|r| !already_picked(r) && matches!(geo(d, r), Some(Geo::Whole(_))));
         return d.hits(p, tol).into_iter().find_map(whole).map(|r| (r, Class::W));
     }
     None
@@ -548,7 +550,7 @@ fn candidate(ed: &CadEditor, make: Make, p: Pt) -> Option<(String, Class)> {
         return None;
     }
     let picked = ed.constraint.classes();
-    pick(&ed.drawing, p, tolerance(ed), |c| make.accepts(&picked, c))
+    pick(&ed.drawing, p, tolerance(ed), &ed.constraint.picks, |c| make.accepts(&picked, c))
 }
 
 // ---- Measuring (a driving dimension's value as the geometry has it) -----------------------
@@ -656,10 +658,6 @@ pub(super) fn feed(ed: &mut CadEditor, make: Make, p: Pt) {
         ed.message = tl!("Nothing there that this constraint takes").to_string();
         return;
     };
-    if ed.constraint.picks.iter().any(|(q, _)| *q == r) {
-        ed.message = tl!("That is already picked").to_string();
-        return;
-    }
     ed.constraint.picks.push((r, class));
     let picked = ed.constraint.classes();
     if make.complete(&picked) && !make.extends(&picked) {
@@ -1381,6 +1379,22 @@ mod tests {
         assert_eq!(constraints(h.state())[1].kind.value().unwrap().value, 20.0);
     }
 
+    #[test]
+    fn coincident_takes_two_overlapping_endpoints() {
+        let mut drawing = sloped_line();
+        drawing["entities"].as_array_mut().unwrap().push(json!({"id": "e2", "type": "line", "a": [100, 50], "b": [130, 0]}));
+        let mut h = harness(app_with(drawing, &[]));
+        h.state_mut().run("ui.cadTool", json!({"tool": "coincident"})).unwrap();
+        let joint = screen(&h, Pt::new(100.0, 50.0));
+        click_at(&mut h, joint);
+        assert_eq!(h.state().cad.as_ref().unwrap().constraint.picks, [("=e1.b".into(), P)]);
+        click_at(&mut h, joint);
+        let list = constraints(h.state());
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].kind, ConstraintKind::Coincident);
+        assert_eq!(list[0].on, ["=e1.b", "=e2.a"]);
+    }
+
     /// Acceptance 5: the symbols are the editor's: the page's picture, the SVG image and the PDF
     /// are the same with constraints as without.
     #[test]
@@ -1543,7 +1557,7 @@ mod tests {
         assert_eq!(write_ref("e.2", None), "=e\\.2");
         assert_eq!(ref_label(&d, "=e3.1"), "e3 vertex 2");
         // A pick on the arc away from its span takes nothing there.
-        assert!(pick(&d, Pt::new(-2.0, 0.0), 0.1, |c| c == C).is_none());
-        assert_eq!(pick(&d, Pt::new(0.0, 2.0), 0.1, |c| c == C).map(|p| p.0), Some("e4".into()));
+        assert!(pick(&d, Pt::new(-2.0, 0.0), 0.1, &[], |c| c == C).is_none());
+        assert_eq!(pick(&d, Pt::new(0.0, 2.0), 0.1, &[], |c| c == C).map(|p| p.0), Some("e4".into()));
     }
 }

@@ -322,10 +322,11 @@ Distance, Radius and Angle, and **Show Constraints** (the symbols on or off). Th
 - **Picking.** Each click picks the geometry the constraint takes next (the contract's table
   above): a point (a line's or arc's end, a centre, a polyline vertex, a point) when one is
   within the pick box, else the nearest line (a polyline's segment) or circle/arc; Fix also takes
-  any other object whole. What a click would pick is lit as the pointer moves; the prompt says
-  what is wanted. The constraint is added when the picks are complete (a line alone for
-  Horizontal; two points for Horizontal by points). Distance and Angle take a line alone with
-  Enter (its length, its angle from the x axis), or a second pick. The tool stays on for the
+  any other object whole. Already picked references are skipped, so two clicks at a joint can
+  pick the overlapping ends of two lines for Coincident. The preview highlights the next pick,
+  and the prompt says what is wanted. The constraint is added when the picks are complete
+  (a line alone for Horizontal or two points for Horizontal by points). Distance and Angle
+  take a line alone with Enter (its length or its angle from the x axis), or a second pick. The tool stays on for the
   next constraint; Esc drops the picks, then ends it.
 - **Driving values.** Once a driving dimension's geometry is picked, the command line asks for
   its value: a number (a length in the input unit, or with its own unit such as `2.5m`; an angle
