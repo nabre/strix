@@ -347,7 +347,8 @@ Distance, Radius and Angle, and **Show Constraints** (the symbols on or off). Th
 - **Status line.** With constraints, the status line says *Constraints: solved (n)*, or names
   those not met (*Constraints not met: c2 Vertical*). A constraint the drawing can't take
   (in conflict with others) is not added and nothing moves; the status line and the prompt
-  name the constraints in conflict, the refused one included.
+  name the constraints in conflict, the refused one included. An edit or Undo that changes the
+  drawing clears a refusal for the previous version.
 - **Commands.** The editor never solves: each change runs `cad.constrain`, `cad.setConstraint`
   or `cad.unconstrain` (one Undo step each), and the state comes from `cad.constraints`.
   `ui.cadConstraint` drives the rest for scripts: `{"select": id | null}` (as a click on the

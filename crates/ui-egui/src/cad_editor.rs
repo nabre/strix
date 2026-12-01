@@ -752,10 +752,10 @@ fn reload(app: &mut WordApp) {
     if let Some((_, d, r, names)) = wordcraft_engine::cmd::cad::edited(&app.session)
         && let Some(ed) = app.cad.as_mut()
     {
+        constraints::sync_source(ed, source);
         ed.drawing = d;
         ed.rendered = r;
         ed.names = names;
-        ed.source = source;
         let n = ed.drawing.entities.len();
         ed.selection.retain(|&i| i < n);
         ed.previous.retain(|&i| i < n);

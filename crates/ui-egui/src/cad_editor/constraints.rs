@@ -812,6 +812,18 @@ pub(crate) fn flush(app: &mut WordApp) {
     }
 }
 
+/// Updates the source on reload and dismisses a refusal about a previous drawing version.
+pub(super) fn sync_source(ed: &mut CadEditor, source: Option<Arc<str>>) {
+    let same = ed.source.as_ref().zip(source.as_ref()).is_some_and(|(old, new)| Arc::ptr_eq(old, new));
+    if !same && ed.constraint.conflict.is_some() {
+        if conflict_text(ed).as_deref() == Some(ed.message.as_str()) {
+            ed.message.clear();
+        }
+        ed.constraint.conflict = None;
+    }
+    ed.source = source;
+}
+
 /// Asks `cad.constraints` about the drawing when its source changed since the last check.
 fn refresh_check(app: &mut WordApp) {
     let Some(ed) = app.cad.as_ref() else { return };
@@ -1393,6 +1405,25 @@ mod tests {
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0].kind, ConstraintKind::Coincident);
         assert_eq!(list[0].on, ["=e1.b", "=e2.a"]);
+    }
+
+    #[test]
+    fn undo_clears_a_conflict_for_the_previous_source() {
+        let mut h = harness(app_with(sloped_line(), &[]));
+        h.state_mut().run("ui.cadTool", json!({"tool": "horizontal"})).unwrap();
+        let middle = screen(&h, Pt::new(50.0, 25.0));
+        click_at(&mut h, middle);
+        h.state_mut().run("ui.cadTool", json!({"tool": "vertical"})).unwrap();
+        let (a, b) = line_ends(h.state());
+        let middle = screen(&h, a.plus(b).scale(0.5));
+        click_at(&mut h, middle);
+        assert!(status_text(h.state().cad.as_ref().unwrap()).is_some_and(|(text, good)| !good && text.contains("conflict")));
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        h.run_steps(3);
+        let ed = h.state().cad.as_ref().unwrap();
+        assert!(ed.drawing.constraints.is_empty());
+        assert!(status_text(ed).is_none(), "{:?}", status_text(ed));
+        assert!(ed.message.is_empty(), "{}", ed.message);
     }
 
     /// Acceptance 5: the symbols are the editor's: the page's picture, the SVG image and the PDF
