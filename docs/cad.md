@@ -286,6 +286,30 @@ references) is listed in `unchecked`, never taken as met.
 - Setting up is bounded too: an entity a `fixed` names whole is held by its id, once, however
   many times it is named.
 
+### Constraint commands
+
+Select a CAD drawing before running these commands from a script, the CLI or MCP. They use the
+constraint types and references above. Lengths use the drawing's units and angles use degrees.
+An expression reads calculations defined before the drawing, in the worksheet the drawing sees.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `cad.constrain` | `{"type":"horizontal","on":["e1"]}` | `{"id","report"}`. Adds the constraint and solves. Give `value` for `distance`, `radius` or `angle`. |
+| `cad.constraints` | `{}` | `{"constraints":[…],"report"}`. Lists the saved constraints and checks the resolved drawing without editing it. |
+| `cad.setConstraint` | `{"id":"c1","value":"L/2"}` | `{"id","report"}`. Changes a driving dimension and solves. Omit `value` to read the report for the drawing as it stands. |
+| `cad.unconstrain` | `{"id":"c1"}` or `{"on":"e1"}` | `{"removed":[…]}`. Removes the named constraint, or every constraint that refers to the whole entity or any of its parts. |
+
+For example, if `L = 3 m` precedes a drawing, `cad.constrain {"type":"distance","on":["e1"],"value":"L"}`
+sets the line's length to 3 m and saves the expression. Use its returned id with
+`cad.setConstraint {"id":"c1","value":"L/2"}` to set the length to 1.5 m.
+
+Each saved edit takes one Undo step. A conflict returns `report.converged: false` with the
+constraint ids in `report.unsatisfied` and leaves the drawing and undo history intact. An id
+returned for a rejected addition names only the attempted constraint. Invalid parameters give
+a parameter error, including a new driving expression that cannot be evaluated. The command
+reports check the resolved geometry and include conflicts reported during resolution.
+`iterations` is zero for these checks.
+
 ## Precision: the geometry kernel (`crates/cad/src/kernel.rs`)
 
 Snaps, grips and measures work on the exact curves (segments, circles, arcs, polyline bulges),
@@ -805,8 +829,8 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
    stage 3).
 5. Driving dimensions and geometric constraints bound to parameters (solver). *Model and solver
    done (crate)*: `Drawing::constraints`, `solve_constraints`, called by `resolve` (see
-   **Constraints and driving dimensions**); constraints arrive in documents through `cad.set`.
-   Still to do: the commands (`cad.constrain` …) and the editor's tools and symbols.
+   **Constraints and driving dimensions**). The [constraint commands](#constraint-commands)
+   edit and check constraints on the selected drawing. Still to do: the editor's tools and symbols.
 
 ## Revision history
 
