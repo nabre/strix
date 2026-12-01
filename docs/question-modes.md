@@ -120,8 +120,10 @@ steps of a procedure) by writing each item's position in the box in front of it.
 - The answer part shows them **shuffled**, one generated row per item (`strix:orderingRow`,
   locked like a matching's rows), each with its letter: `[   ]  A. Anafase`. The order is
   deterministic for the exercise, the question and the variant: the same every time the
-  document is opened, another one in each variant (Fila A, Fila B…), and never the right order
-  when there are two items or more.
+  document is opened, on the desktop and in the web build alike; another one in each variant
+  (Fila A, Fila B…) while there are orders enough (three items have five besides the right
+  one, so variants A to E differ and F repeats A); never the right order when there are two
+  items or more.
 - The corrected copy writes each item's right position in its box (`[ 3 ]  A. Anafase`); the
   students' copy leaves the boxes empty. The rows are the same in both copies, so the page
   layout is identical.
@@ -160,10 +162,11 @@ rationales (`strix:rationale`) and a deterministic per-variant option permutatio
 | `exercise.addQuestion` | `"type"` (default: like the last question), `"drawing"`, `"items"` |
 | `exercise.questionMode` | `"type": "open" \| "choice" \| "trueFalse" \| "calc" \| "drawing" \| "worked" \| "cloze" \| "matching" \| "ordering"` — converts an existing quiz question's answer part in place while preserving its question paragraph, points, space settings, working equations and choice options |
 | `exercise.questionPoints` | `"points": number \| null` — sets or clears a question's points on both problems and quizzes |
-| `exercise.questions` | sets/reports `"type"`, `"points"`, `"tolerance"` (for `calc`, e.g. `"2%"` or `"0.1 cm"`, shown as an interval on the teacher copy), `"shuffleChoices"` and `"rationales"` (for `choice`), `"items"` (for `ordering`, in the right order; setting them adds or removes rows), plus `"trueFalse"` and `"inline"` (a choice: True and False as its two options; `inline` when they are boxes on the statement's line, which never shuffle nor take notes, false when they are options on lines of their own), and `"line"`, `"result"`, `"workingPos"`, `"scale"`, `"cadSelect"` |
+| `exercise.questions` | sets/reports `"type"` (set: the question converted as `exercise.questionMode` does, before the other settings are applied, so `{"type": "ordering", "items": […]}` makes an ordering with those items; the type a question reports changes nothing, `choice` leaves a true/false question one), `"points"`, `"tolerance"` (for `calc`, e.g. `"2%"` or `"0.1 cm"`, shown as an interval on the teacher copy), `"shuffleChoices"` and `"rationales"` (for `choice`), `"items"` (for `ordering`, in the right order; setting them adds or removes rows), plus `"trueFalse"` and `"inline"` (a choice: True and False as its two options; `inline` when they are boxes on the statement's line, which never shuffle nor take notes, false when they are options on lines of their own), and `"line"`, `"result"`, `"workingPos"`, `"scale"`, `"cadSelect"` |
 
 ## Revision history
 
+- 2026-12-01: review fixes for ordering: the answer written in another mode is kept, hidden, under the rows and comes back; each variant has an order of its own while there are orders enough, the same on every platform (64-bit arithmetic, also in the web build); options become items in the order the teacher wrote them, whatever the variant shows; `exercise.questions` converts to the `type` given.
 - 2026-12-01: ordering questions (`ordering`, *ordinamento*): items shuffled per exercise, question and variant behind empty boxes, the right positions in the corrected copy, the letters in the right order in the results summary and the pack's synoptic table; `items` in `exercise.insert`, `exercise.addQuestion` and `exercise.questions`; conversion to and from multiple choice.
 - 2026-11-30: `exercise.questions` reports `inline` for a multiple choice: a true or false statement answered on its line, told from True and False written as options of their own (which shuffle and take notes).
 

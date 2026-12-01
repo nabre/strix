@@ -2053,6 +2053,11 @@ pub(super) fn set_question_points(s: &mut Session, v: &Value) -> CmdResult {
 /// correct options).
 pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     let e = super::target(s, v)?;
+    // A mode asked for: the question converted as Question Mode does, then the other settings
+    // (an ordering's `items`) applied to it.
+    if v.get("type").is_some() {
+        retype(s, v, e)?;
+    }
     let layout = scan(s);
     let ex = layout.exercises.get(e).ok_or_else(|| CmdError::Params("no such exercise".into()))?;
     let changes = ["points", "height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales", "items"]
@@ -2130,6 +2135,30 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     super::update(s);
     s.clamp_selection();
     Ok(state(s, e))
+}
+
+/// `exercise.questions`' `type`: converts the question (`question`, or the one at the caret) of
+/// exercise `e` with [`set_mode`] when it is in another mode. The mode a question reports is
+/// no change: `choice` leaves a true/false question as it is, `trueFalse` makes one.
+fn retype(s: &mut Session, v: &Value, e: usize) -> Result<(), CmdError> {
+    const TYPES: &str = "type: open, choice, trueFalse, calc, drawing, worked, cloze, matching or ordering";
+    let ty = v.get("type").and_then(Value::as_str).ok_or_else(|| CmdError::Params(TYPES.into()))?;
+    let want = Mode::parse(ty).ok_or_else(|| CmdError::Params(TYPES.into()))?;
+    let layout = scan(s);
+    if layout.exercises.get(e).is_none() {
+        return Err(CmdError::Params("no such exercise".into()));
+    }
+    let q = match p::u64(v, "question") {
+        Some(n) if n >= 1 => usize::try_from(n - 1).unwrap_or(usize::MAX),
+        Some(_) => return Err(CmdError::Params("question: 1-based".into())),
+        None => question_at_caret(s, &layout, e).ok_or_else(|| CmdError::Params("question: which one (1-based)".into()))?,
+    };
+    let its = items(s, &layout, e);
+    let it = its.get(q).ok_or_else(|| CmdError::Params("no such question".into()))?;
+    if it.settings.mode != want || (ty == "trueFalse" && !it.settings.true_false) {
+        set_mode(s, &json!({"exercise": e + 1, "question": q + 1, "type": ty}))?;
+    }
+    Ok(())
 }
 
 fn apply_choice_edits(s: &mut Session, (a, b): (usize, usize), v: &Value, shown: bool) {

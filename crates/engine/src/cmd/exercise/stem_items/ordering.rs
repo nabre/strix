@@ -566,6 +566,44 @@ mod tests {
         assert!(s.doc.plain_text(StoryRef::Body).contains("La risposta del docente"), "{}", s.doc.plain_text(StoryRef::Body));
     }
 
+    /// `exercise.questions` takes a `type`: the question converted as Question Mode does, then
+    /// the items given applied; the mode a question reports changes nothing.
+    #[test]
+    fn exercise_questions_converts_to_the_type_asked_for() {
+        let mut s = Session::new(Document::new());
+        run(
+            &mut s,
+            "exercise.insert",
+            json!({"kind": "choice", "questions": [{"text": "Le fasi", "points": 3, "choices": ITEMS, "correct": "B"}, {"text": "Vero?", "type": "trueFalse"}]}),
+        );
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "type": "ordering", "items": ["X", "Y", "Z"]}));
+        let q = &st["questions"][0];
+        assert_eq!(q["type"], "ordering", "{st}");
+        assert_eq!(q["items"], json!(["X", "Y", "Z"]), "{st}");
+        assert_eq!(q["points"], 3.0);
+        assert_eq!(shown_rows(&s).len(), 3);
+        assert!(shown_rows(&s).iter().all(|r| ["X", "Y", "Z"].iter().any(|i| r.ends_with(&format!(". {i}")))), "{:?}", shown_rows(&s));
+        // Without items, the options become them, as with Question Mode.
+        let mut t = Session::new(Document::new());
+        run(&mut t, "exercise.insert", json!({"kind": "choice", "questions": [{"text": "Le fasi", "choices": ITEMS}]}));
+        let st = run(&mut t, "exercise.questions", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        assert_eq!(st["questions"][0]["items"], json!(ITEMS), "{st}");
+        // Back to multiple choice the same way.
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "type": "choice"}));
+        assert_eq!(st["questions"][0]["type"], "choice", "{st}");
+        assert_eq!(st["questions"][0]["choices"], json!(["X", "Y", "Z"]), "{st}");
+        assert!(shown_rows(&s).is_empty());
+        // The reported type sent back changes nothing: a true/false question stays one.
+        let before = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 2, "type": "choice"}));
+        assert_eq!(st["questions"][1], before["questions"][1], "{st}");
+        assert_eq!(st["questions"][1]["trueFalse"], true);
+        // An unknown type is refused, and changes nothing.
+        assert!(s.run("exercise.questions", &json!({"exercise": 1, "question": 1, "type": "nonsense", "points": 9})).is_err());
+        assert!(s.run("exercise.questions", &json!({"exercise": 1, "question": 1, "type": 7})).is_err());
+        assert_eq!(run(&mut s, "exercise.questions", json!({"exercise": 1}))["questions"][0]["points"], 3.0);
+    }
+
     /// Items set through `exercise.questions` or Add Question: rows added and removed in place,
     /// clipped as options are, at most 26.
     #[test]
