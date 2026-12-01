@@ -670,6 +670,20 @@ mod tests {
         assert_eq!((kept.len(), omitted), (MAX_ROWS - 1, 6));
     }
 
+    /// Criterion 4: with the summary on, the assessment pack (whose copies work out their own
+    /// summaries) is still exported, and the document is left as it was.
+    #[test]
+    fn the_pack_is_exported_with_the_summary_on() {
+        let mut s = test();
+        run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        let (before, active) = (grid(&s), actives(&s));
+        let pack = run(&mut s, "file.exportPack", json!({"returnBytes": true, "includeDsa": false}));
+        assert_eq!(pack["exported"], json!(true), "{pack}");
+        assert_eq!(pack["variants"], json!(["A", "B"]));
+        assert_eq!((grid(&s), actives(&s)), (before, active));
+        assert_eq!(blocks(&s).len(), 1);
+    }
+
     #[test]
     fn hostile_params_never_panic() {
         let mut s = Session::new(Document::new());
