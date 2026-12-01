@@ -556,7 +556,7 @@ An exercise can have a **results table** of its own, for the corrected copy:
 `exercise.resultsTable {"on": true}` (`"exercise": n`; by default the exercise at the caret, or
 the document's only one) puts it right after the exercise, `{"on": false}` takes it away, each in
 one undo step; without `on` the command only reads it → `{"exercise", "on", "rows": [{"question",
-"symbol", "value", "unit"}]}`.
+"symbol", "value", "unit"}], "omitted"}`.
 
 | Domanda | Simbolo | Valore | Unità |
 |---|---|---|---|
@@ -567,7 +567,10 @@ one undo step; without `on` the command only reads it → `{"exercise", "on", "r
   calculation of its working, or those chosen with Result Of): `M = 30,375 kN·m` gives the
   symbol (written as an equation, so `V_B` shows its subscript), the value and the unit as the
   summary writes them, so they follow Question Settings' result format and the document's decimal
-  comma; a warning goes in the value column;
+  comma; a warning goes in the value column. Nothing is cut: every result has its row and every
+  answer is whole, up to the document model's limit on a table's rows (32,767), past which the
+  last row counts the rest (`… +12`) and the command says how many (`omitted`, its `rows` still
+  lists them all);
 - in a quiz, a multiple choice gives its correct options (`B`), a true/false its column (`V`), a
   text to complete its hidden words, in the value column with no symbol or unit; open answers,
   drawings, worked examples, matchings and questions without a result give no row;
@@ -604,7 +607,7 @@ table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs
 | `exercise.show` | the parts shown (`{"exercise"?: n, "solution"?, "results"?: bool}`; in a series every exercise) → `{"series", "solution", "results", "grid", "exercises"}` |
 | `exercise.grid` | graph paper after the questions (`{"exercise"?: n, "on"?: bool}` and graph.set's parameters but `background`; in a series every exercise) |
 | `exercise.scores` | the scores table: insert or remove it (`{"on"}`), add, remove or rename a criterion (`{"add"}`, `{"remove": n}`, `{"rename": n, "name"}`), set points (`{"exercise": n, "criterion": n, "points"}`) → `{"on", "criteria", "points", "exercises"}` |
-| `exercise.resultsTable` | an exercise's results table: turn it on or off (`{"exercise"?: n, "on"?: bool}`) → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}]}` |
+| `exercise.resultsTable` | an exercise's results table: turn it on or off (`{"exercise"?: n, "on"?: bool}`) → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}], "omitted"}` |
 | `exercise.frontispiece` | add or remove the frontispiece (`{"on"?: bool}`) → `{"on"}` |
 | `exercise.data` | the data and variants of an exercise, with per-item errors |
 | `exercise.setData` | replace the data and variants (`{"exercise"?, "data": {"items", "variants", "active"}}`) |

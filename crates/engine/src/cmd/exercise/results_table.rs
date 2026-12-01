@@ -39,9 +39,9 @@ use crate::{CmdError, CmdResult, Session, p};
 pub const TAG_RESULTS_TABLE: &str = "strix:resultsTable";
 /// The element on the exercise control saying the exercise has a results table.
 const EL: &str = "strix:exerciseResultsTable";
-/// Most rows in one table; longest text in a cell, in characters.
-const MAX_ROWS: usize = 500;
-const MAX_CELL: usize = 200;
+/// Most result rows one table shows: the document model's limit on a table's rows, less the
+/// header. Results past it are counted in a last row (`+12`) and in the command's `omitted`.
+const MAX_ROWS: usize = wordcraft_doc::table::MAX_ROWS - 1;
 
 /// One row: the question's label, the result's symbol, value and unit (each possibly empty).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -192,9 +192,10 @@ fn shift_removed(s: &mut Session, from: usize, to: usize) {
     }
 }
 
-/// `t` cut to [`MAX_CELL`] characters, without line breaks or object markers.
+/// `t` as a cell holds it: whole, without line breaks or object markers (the document already
+/// bounds what results and hidden words hold).
 fn clip(t: &str) -> String {
-    t.chars().filter(|&c| c != OBJ && c != '\n' && c != '\r').take(MAX_CELL).collect::<String>().trim().to_string()
+    t.chars().filter(|&c| c != OBJ && c != '\n' && c != '\r').collect::<String>().trim().to_string()
 }
 
 /// A calculation's result as the calculations show it (`M = 30,375 kN·m`) split into its row:
@@ -266,8 +267,17 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
             out.extend(found(k).iter().map(|f| calc_row(&label(k), f)));
         }
     }
-    out.truncate(MAX_ROWS);
     out
+}
+
+/// The rows a table shows and how many results it leaves out: all of them up to [`MAX_ROWS`],
+/// else one row fewer, the last row counting the rest.
+fn shown(rows: &[Row]) -> (&[Row], usize) {
+    if rows.len() <= MAX_ROWS {
+        return (rows, 0);
+    }
+    let keep = MAX_ROWS - 1;
+    (rows.get(..keep).unwrap_or(rows), rows.len() - keep)
 }
 
 /// The column headings in the exercise's language (told by its words).
@@ -297,8 +307,9 @@ fn cell(text: &str, align: Align, bold: bool, math: bool, width: f32) -> Cell {
     c
 }
 
-/// The table for `rows`, `width` points wide, headed in the words `w`.
-fn build(rows: &[Row], w: &super::words::Words, width: f32) -> Table {
+/// The table for `rows` (and a last row counting the `omitted` results), `width` points wide,
+/// headed in the words `w`.
+fn build(rows: &[Row], omitted: usize, w: &super::words::Words, width: f32) -> Table {
     let width = if width.is_finite() { width.clamp(72.0, 2000.0) } else { 450.0 };
     let grid: Vec<f32> = [0.16, 0.22, 0.36, 0.26].iter().map(|f| width * f).collect();
     let col = |k: usize| grid.get(k).copied().unwrap_or(72.0);
@@ -315,6 +326,17 @@ fn build(rows: &[Row], w: &super::words::Words, width: f32) -> Table {
                 cell(&r.symbol, Align::Center, false, true, col(1)),
                 cell(&r.value, Align::Right, false, false, col(2)),
                 cell(&r.unit, Align::Left, false, false, col(3)),
+            ],
+            ..TableRow::default()
+        });
+    }
+    if omitted > 0 {
+        out.push(TableRow {
+            cells: vec![
+                cell("…", Align::Center, false, false, col(0)),
+                cell("", Align::Center, false, false, col(1)),
+                cell(&format!("+{omitted}"), Align::Right, false, false, col(2)),
+                cell("", Align::Left, false, false, col(3)),
             ],
             ..TableRow::default()
         });
@@ -381,7 +403,8 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
         let w = exercise_words(s, &layout, e);
         let title = heading(w);
         let width = items::text_width_at(s, last);
-        let new = build(&rows, w, width);
+        let (kept, omitted) = shown(&rows);
+        let new = build(kept, omitted, w, width);
         if have.contains(&(at, at + 2)) {
             // Its table and heading rebuilt when they differ; the control stays.
             if let Some(Block::Table(old)) = s.doc.body.get(at + 1).map(|b| &**b)
@@ -492,8 +515,9 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     }
     let layout = scan(s);
     let on = is_on(s, &layout, e);
-    let rows: Vec<Value> = if on { rows(s, &layout, e, &answers_now(s, &layout)).iter().map(Row::json).collect() } else { Vec::new() };
-    Ok(json!({"exercise": e + 1, "on": on, "rows": rows}))
+    let all = if on { rows(s, &layout, e, &answers_now(s, &layout)) } else { Vec::new() };
+    let omitted = shown(&all).1;
+    Ok(json!({"exercise": e + 1, "on": on, "rows": all.iter().map(Row::json).collect::<Vec<_>>(), "omitted": omitted}))
 }
 
 #[cfg(test)]
@@ -570,7 +594,7 @@ mod tests {
     fn a_row_per_result_with_the_summarys_values() {
         let mut s = calc();
         let off = run(&mut s, "exercise.resultsTable", json!({}));
-        assert_eq!(off, json!({"exercise": 1, "on": false, "rows": []}));
+        assert_eq!(off, json!({"exercise": 1, "on": false, "rows": [], "omitted": 0}));
         assert!(tables(&s).is_empty());
         let r = run(&mut s, "exercise.resultsTable", json!({"on": true}));
         assert_eq!(r["on"], json!(true));
@@ -637,7 +661,7 @@ mod tests {
         run(&mut s, "exercise.show", json!({"solution": true}));
         assert!(!hidden(tables(&s)[0]));
         let r = run(&mut s, "exercise.resultsTable", json!({"on": false}));
-        assert_eq!(r, json!({"exercise": 1, "on": false, "rows": []}));
+        assert_eq!(r, json!({"exercise": 1, "on": false, "rows": [], "omitted": 0}));
         assert!(tables(&s).is_empty());
         assert!(blocks(&s).is_empty());
     }
@@ -785,6 +809,52 @@ mod tests {
         assert_eq!((r.value.as_str(), r.unit.as_str()), ("2", "1/cm³"));
         let r = calc_row("g)", "M = 30,375 kN·m");
         assert_eq!((r.value.as_str(), r.unit.as_str()), ("30,375", "kN·m"));
+    }
+
+    /// From review: results past the 500th and the end of long hidden words were dropped without
+    /// a word. Every result has its row (up to the document model's table limit, past which the
+    /// rest are counted), every hidden word is whole.
+    #[test]
+    fn no_result_is_dropped() {
+        let s = calc();
+        let layout = scan(&s);
+        let many: Vec<String> = (1..=501).map(|k| format!("v_{k} = {k} m")).collect();
+        let answers = HashMap::from([((0usize, 1u32), many)]);
+        let rows = rows(&s, &layout, 0, &answers);
+        assert_eq!(rows.len(), 501);
+        assert_eq!((rows[500].symbol.as_str(), rows[500].value.as_str()), ("v_501", "501"));
+        let w = exercise_words(&s, &layout, 0);
+        let (kept, omitted) = shown(&rows);
+        assert_eq!((kept.len(), omitted), (501, 0));
+        assert_eq!(build(kept, omitted, w, 400.0).rows.len(), 502);
+        // Past the table limit: the last row says how many more there are.
+        let t = build(&rows[..3], 7, w, 400.0);
+        assert_eq!(shape(&t).0.last().unwrap(), &["…", "", "+7", ""]);
+        let huge = vec![Row::default(); MAX_ROWS + 5];
+        let (kept, omitted) = shown(&huge);
+        assert_eq!((kept.len(), omitted), (MAX_ROWS - 1, 6));
+        assert_eq!(kept.len() + 1 + 1, wordcraft_doc::table::MAX_ROWS, "header, rows and the count fit the table limit");
+    }
+
+    /// From review: two long hidden words of a text to complete, the second cut in half.
+    #[test]
+    fn long_hidden_words_stay_whole() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "document.setText", json!({"text": "Intro"}));
+        let (one, two) = (format!("prima{}", "a".repeat(115)), format!("seconda{}", "b".repeat(113)));
+        run(
+            &mut s,
+            "exercise.insert",
+            json!({"kind": "open", "questions": [
+                {"text": "Spiega"},
+                {"text": format!("La [[{one}]] e la [[{two}]]."), "type": "cloze"}
+            ]}),
+        );
+        let r = run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        let want = format!("{one}, {two}");
+        assert_eq!(values(&r), [("b)".into(), String::new(), want.clone(), String::new())], "{r}");
+        assert_eq!(r["omitted"], json!(0));
+        assert_eq!(grid(&s).get(1).map(|r| r[2].clone()), Some(want));
     }
 
     /// From review: a reciprocal unit chosen in Question Settings (`n = 2 1/cm³`) gave the value
