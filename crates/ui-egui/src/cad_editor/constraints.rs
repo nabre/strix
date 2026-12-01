@@ -1439,7 +1439,10 @@ mod tests {
             {"id": "c1", "type": "horizontal", "on": ["e1"]},
             {"id": "c3", "type": "radius", "on": ["e2"], "value": 10}]);
         let out = |drawing: &Value| {
-            let mut s = wordcraft_engine::Session::new(wordcraft_doc::Document::new());
+            let mut doc = wordcraft_doc::Document::new();
+            // Pin PDF metadata so the comparison includes the exported graphics byte for byte.
+            doc.core.created = "2026-01-01T00:00:00Z".into();
+            let mut s = wordcraft_engine::Session::new(doc);
             s.run("document.setText", &json!({"text": ""})).unwrap();
             s.run("insert.cad", &json!({"drawing": drawing})).unwrap();
             let (pos, _) = wordcraft_engine::cmd::cad::selected_drawing(&s).unwrap();
@@ -1455,7 +1458,7 @@ mod tests {
         assert!(!items.is_empty());
         assert_eq!(items, items_c, "the page draws the same");
         assert_eq!(svg, svg_c, "the SVG image is the same");
-        assert_eq!(pdf.len(), pdf_c.len(), "the PDF is the same");
+        assert!(pdf == pdf_c, "the exported PDF bytes, including page graphics, differ");
         // The editor itself draws them, one per constraint (the coincidence of none here).
         let mut h = harness(app_with(constrained, &[]));
         h.run_steps(2);
