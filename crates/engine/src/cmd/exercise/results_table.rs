@@ -666,6 +666,58 @@ mod tests {
         assert!(blocks(&s).is_empty());
     }
 
+    /// What the pages show, block indexes left out (a table shown moves them): each page's
+    /// placed lines, rules, fills and cells with their place. A hidden paragraph is placed as an
+    /// empty line of no height, where it would be: it shows nothing and takes no room, so it is
+    /// left out.
+    fn pages(s: &mut Session) -> Vec<Vec<String>> {
+        use wordcraft_layout::Placed;
+        let r = |v: f32| (v * 10.0).round() / 10.0;
+        let rect = |x: &wordcraft_geom::Rect| format!("{},{},{},{}", r(x.x), r(x.y), r(x.w), r(x.h));
+        s.layout()
+            .pages
+            .iter()
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter(|it| !matches!(it, Placed::Lines { para, .. } if para.height <= 0.0 && para.glyphs.is_empty()))
+                    .map(|it| match it {
+                        Placed::Lines { l0, l1, x, y, .. } => format!("lines {l0}-{l1} at {},{}", r(*x), r(*y)),
+                        Placed::Rule { x0, y0, x1, y1, .. } => format!("rule {},{} {},{}", r(*x0), r(*y0), r(*x1), r(*y1)),
+                        Placed::Fill { rect: x, .. } => format!("fill {}", rect(x)),
+                        Placed::Cell { rect: x, row, cell, .. } => format!("cell {row},{cell} {}", rect(x)),
+                        Placed::Grid { rect: x, .. } => format!("grid {}", rect(x)),
+                        _ => "other".to_string(),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// From review, criterion 3 on the page: with the solution hidden the pages are exactly those
+    /// without the table (no cell drawn, no room kept), also after another variant; shown, its
+    /// cells are on the page.
+    #[test]
+    fn the_students_copy_lays_out_as_without_the_table() {
+        let mut s = calc();
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        let mut without = calc();
+        let cells = |p: &[Vec<String>]| p.iter().flatten().filter(|x| x.starts_with("cell ")).count();
+        // Shown: its header and two rows of four cells are laid out.
+        assert_eq!(cells(&pages(&mut s)), cells(&pages(&mut without)) + 12);
+        for variant in [0, 1] {
+            for doc in [&mut s, &mut without] {
+                run(doc, "exercise.variant", json!({"exercise": 1, "active": variant}));
+                run(doc, "exercise.show", json!({"solution": false}));
+            }
+            assert_eq!(pages(&mut s), pages(&mut without), "variant {variant}");
+            for doc in [&mut s, &mut without] {
+                run(doc, "exercise.show", json!({"solution": true}));
+            }
+            assert_ne!(pages(&mut s), pages(&mut without), "variant {variant}: shown, it takes room");
+        }
+    }
+
     /// Criterion 4: saved as .docx and opened again, the table is there and still follows.
     #[test]
     fn kept_in_docx_and_still_updated() {
