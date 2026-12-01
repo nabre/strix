@@ -13,6 +13,7 @@ use wordcraft_doc::props::Rgb;
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session};
 
+mod constraints;
 mod underlay;
 pub use underlay::{CadEntry, entries, underlay_view};
 
@@ -27,7 +28,7 @@ const CAP_TO_EM: f32 = 1.0 / 0.7;
 
 pub fn specs() -> Vec<CommandSpec> {
     let selected = |s: &Session| if is_selected(s) { None } else { Some("select a CAD drawing first") };
-    vec![
+    let mut specs = vec![
         CommandSpec::new("insert.cad", "CAD Drawing", "Insert › Illustrations", insert).params(
             r#"{"drawing"?: object|string (a strix-cad drawing: {"unit", "scale", "layers", "entities": [{"type": "line", "a": [0,0], "b": ["L",0]} …]}; default: a starter drawing, its maximum size the space where it goes), "underlay"?: n | id (another drawing as its underlay, its layers and styles inherited), "inherit"?: n | id (only its layers and styles)} → inserts a CAD drawing in line at the caret; coordinates may be expressions of the calculations' parameters"#,
         ),
@@ -57,7 +58,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("cad.scale", "Drawing Scale", "CAD Picture Format › Scale", scale).when(selected).params(
             r#"{"fit"?: true (the space where it sits: its column's width and the height down to the page's bottom margin; else the page's text width and two thirds of its height) | false | {"width"?: mm, "height"?: mm} (a maximum size, the scale fitted to it), "max"?: true | false | {"width"?, "height"?} (the maximum size alone; how the scale is chosen stays), "auto"?: true (the scale fitted to the maximum size again), "scale"?: n | "1:75" | "2:1" (a fixed scale, any; with a maximum size, one at which the drawing fits)} → {"scale": n, "fit": {"width", "height", "fixed"}|null, "scales": [n…] (the standard scales that fit)}"#,
         ),
-    ]
+    ];
+    specs.extend(constraints::specs(selected));
+    specs
 }
 
 /// The drawing a new CAD drawing starts with: a 120 × 60 mm rectangle and its two sizes.
