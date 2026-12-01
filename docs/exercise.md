@@ -645,7 +645,8 @@ end), `{"on": false}` takes it away, each in one undo step; without `on` the com
   format, and every column follows; the headings are in the document's language;
 - it belongs to the **corrected copy**: when every exercise hides its solution (`exercise.show
   {"solution": false}`, the students' copy) it is hidden text, and it is left as it is until the
-  solutions are shown again.
+  solutions are shown again; the assessment pack's students' PDFs (DSA ones too) leave it out
+  altogether, also from a document protected with Restrict Editing.
 
 The table sits in a block content control tagged `strix:variantSummary` whose content can't be
 edited: a heading paragraph (*Riepilogo per variante*) opens it, the table follows, an empty

@@ -199,6 +199,11 @@ fn remove_all(s: &mut Session) -> bool {
     changed
 }
 
+/// Takes the summary out of a copy that must not show it (the assessment pack's students' copies).
+pub(super) fn strip(s: &mut Session) {
+    remove_all(s);
+}
+
 /// Whether every exercise of `s` already has variant `vi` active (an exercise with fewer variants
 /// its last one), so `s` itself gives that variant's results.
 fn shows_variant(s: &Session, vi: usize) -> bool {
@@ -878,6 +883,30 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 4, "{r}");
+    }
+
+    /// From review, blocker 4: in a document protected read only, `exercise.show` is refused in
+    /// the pack's copies, so the students' PDFs showed the summary, every variant's answers. No
+    /// student copy, DSA or not, has it; the Teacher Key keeps it; the pack is still exported.
+    #[test]
+    fn no_students_copy_has_the_summary_even_protected() {
+        let mut s = test();
+        run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        s.doc.settings.protection = Some("readOnly".into());
+        for vi in 0..2 {
+            for dsa in [false, true] {
+                let copy = pack::student_copy(&s, vi, dsa);
+                assert!(blocks(&copy).is_empty(), "variant {vi}, DSA {dsa}");
+                assert!(scan(&copy).exercises.len() == 3, "the exercises are all there");
+            }
+        }
+        let names = pack::collect_variant_names(&s);
+        let cols: Vec<_> = (0..names.len()).map(|vi| pack::synoptic_column(&s, vi)).collect();
+        assert_eq!(blocks(&pack::teacher_key(&s, &names, &cols)).len(), 1, "the Teacher Key keeps it");
+        let pack = run(&mut s, "file.exportPack", json!({"returnBytes": true}));
+        assert_eq!(pack["exported"], json!(true), "{pack}");
+        assert_eq!(pack["files"].as_array().map(Vec::len), Some(5), "{pack}");
+        assert_eq!(blocks(&s).len(), 1, "the document keeps it");
     }
 
     #[test]

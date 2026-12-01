@@ -240,6 +240,24 @@ fn append_synoptic_table(teacher: &mut Session, variant_names: &[String], per_va
     teacher.touch();
 }
 
+/// A student's copy of `s` in variant `vi` (`dsa`: with the DSA adaptations), solutions and
+/// results hidden. The summary by variant, the answers of every variant, is taken out of it
+/// whatever the document allows: hiding it goes through `exercise.show`, which Restrict Editing
+/// refuses.
+pub(super) fn student_copy(s: &Session, vi: usize, dsa: bool) -> Session {
+    let mut copy = s.fork_in_memory();
+    super::variant_summary::strip(&mut copy);
+    if dsa {
+        apply_variant_to_session(&mut copy, vi);
+        let _ = copy.run("design.dsa", &json!({"reading": true, "writing": true, "math": true}));
+    } else {
+        let _ = copy.run("design.dsa", &json!({"none": true}));
+        apply_variant_to_session(&mut copy, vi);
+    }
+    let _ = copy.run("exercise.show", &json!({"solution": false, "results": false}));
+    copy
+}
+
 /// The Multi-Variant Synoptic Table's column for variant `vi`: what a teacher's copy of `s` in that
 /// variant (no DSA, solutions and results shown) gives.
 pub(super) fn synoptic_column(s: &Session, vi: usize) -> Vec<(String, String)> {
@@ -307,20 +325,14 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     for (vi, v_name) in variant_names.iter().enumerate() {
         let safe_v = unique_part(sanitize_filename_part(v_name), &mut used_parts);
         // 1. Standard Student PDF (`Fila_A.pdf`).
-        let mut student = s.fork_in_memory();
-        let _ = student.run("design.dsa", &json!({"none": true}));
-        apply_variant_to_session(&mut student, vi);
-        let _ = student.run("exercise.show", &json!({"solution": false, "results": false}));
+        let student = student_copy(s, vi, false);
         let student_name = format!("{}_{safe_v}.pdf", w.pack_row_prefix);
         let student_pdf = crate::io::save_bytes(&student_name, &student.doc).map_err(CmdError::Failed)?;
         files.push((student_name, student_pdf));
 
         // 2. DSA Student PDF (`Fila_A_DSA.pdf`).
         if include_dsa {
-            let mut dsa = s.fork_in_memory();
-            apply_variant_to_session(&mut dsa, vi);
-            let _ = dsa.run("design.dsa", &json!({"reading": true, "writing": true, "math": true}));
-            let _ = dsa.run("exercise.show", &json!({"solution": false, "results": false}));
+            let dsa = student_copy(s, vi, true);
             let dsa_name = format!("{}_{safe_v}_DSA.pdf", w.pack_row_prefix);
             let dsa_pdf = crate::io::save_bytes(&dsa_name, &dsa.doc).map_err(CmdError::Failed)?;
             files.push((dsa_name, dsa_pdf));
