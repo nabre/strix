@@ -566,6 +566,46 @@ mod tests {
         assert!(s.doc.plain_text(StoryRef::Body).contains("La risposta del docente"), "{}", s.doc.plain_text(StoryRef::Body));
     }
 
+    /// An answer holding a table can't be kept hidden under the rows (a hidden table still
+    /// takes its room): converting it to ordering is refused before anything changes, instead of
+    /// dropping the table.
+    #[test]
+    fn an_answer_with_a_table_is_not_converted_to_ordering() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "exercise.insert", json!({"kind": "open", "questions": [{"text": "Spiega", "points": 1}]}));
+        let answer = s
+            .doc
+            .body
+            .iter()
+            .position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some(super::super::super::items::STYLE_ANSWER)))
+            .unwrap();
+        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [answer], "off": OBJ.len_utf8()}}));
+        run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
+        run(&mut s, "text.insert", json!({"text": "Dati del docente"}));
+        let tables = |s: &Session| s.doc.body.iter().filter(|b| matches!(&***b, Block::Table(_))).count();
+        assert_eq!(tables(&s), 1);
+        assert!(s.doc.plain_text(StoryRef::Body).contains("Dati del docente"));
+        let before = s.doc.body.clone();
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][0]["type"], "open", "the table is in the answer: {st}");
+        for (command, params) in [
+            ("exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"})),
+            ("exercise.questions", json!({"exercise": 1, "question": 1, "type": "ordering", "items": ["a", "b"], "points": 5})),
+        ] {
+            let err = s.run(command, &params).expect_err(command);
+            assert!(err.to_string().contains("table"), "{command}: {err}");
+            assert_eq!(s.doc.body, before, "{command}: nothing changed");
+        }
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][0]["type"], "open", "{st}");
+        assert_eq!(st["questions"][0]["points"], 1.0, "{st}");
+        // Saved and opened again, the table is still there.
+        let bytes = crate::io::save_bytes("table.docx", &s.doc).unwrap();
+        let back = crate::io::open_bytes("table.docx", &bytes).unwrap();
+        assert_eq!(back.body.iter().filter(|b| matches!(&***b, Block::Table(_))).count(), 1);
+        assert!(back.plain_text(StoryRef::Body).contains("Dati del docente"));
+    }
+
     /// `exercise.questions` takes a `type`: the question converted as Question Mode does, then
     /// the items given applied; the mode a question reports changes nothing.
     #[test]

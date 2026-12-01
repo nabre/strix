@@ -2289,6 +2289,12 @@ pub(super) fn set_mode(s: &mut Session, v: &Value) -> CmdResult {
     let (a, b) =
         it.answer.ok_or_else(|| CmdError::Disabled("this question has no answer part (a problem's question is answered in the solution)".into()))?;
     let old_mode = it.settings.mode;
+    // An answer the teacher wrote is kept, hidden, under an ordering's rows; a table can't be (a
+    // hidden table still takes its room), so rather than drop it nothing changes.
+    let written = |m: Mode| !matches!(m, Mode::Choice | Mode::Matching | Mode::Ordering);
+    if new_mode == Mode::Ordering && written(old_mode) && !all_paras(s, (a, b)) {
+        return Err(CmdError::Disabled("the answer holds a table, which an ordering question can't keep: move or delete the table first".into()));
+    }
     let outer = outer_ends_after_answer(s, a, b);
     let mut set = it.settings.clone();
     set.mode = new_mode;
@@ -2305,9 +2311,8 @@ pub(super) fn set_mode(s: &mut Session, v: &Value) -> CmdResult {
 
     // An answer the teacher wrote (a working, a text, a drawing) is kept, hidden, under an
     // ordering's rows, and comes back when the question goes to a mode written in the same way.
-    let written = |m: Mode| !matches!(m, Mode::Choice | Mode::Matching | Mode::Ordering);
     let mut range = (a, b);
-    if new_mode == Mode::Ordering && written(old_mode) && all_paras(s, (a, b)) {
+    if new_mode == Mode::Ordering && written(old_mode) {
         keep_for_ordering(s, (a, b), outer, &set)?;
     } else if matches!(new_mode, Mode::Matching | Mode::Ordering) && old_mode != new_mode {
         convert_non_choice(s, (a, b), outer, new_mode, &set)?;
