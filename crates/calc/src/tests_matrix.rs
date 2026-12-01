@@ -118,6 +118,21 @@ fn matrix_division_by_scalar_and_denominator_units() {
 }
 
 #[test]
+fn reciprocal_display_unit_does_not_break_scalar_fraction_equations() {
+    for (defs, eq, expected) in [
+        (&[][..], "2·x = 1/4", "2·x = 1/4 ⇒ x = 0.125"),
+        (&[][..], "x + 1 = 1/2", "x + 1 = 1/2 ⇒ x = -0.5"),
+        (&[][..], "x·2 = 1/2 + 1", "x·2 = 1/2 + 1 ⇒ x = 0.75"),
+        (&["k = 2"][..], "k·x = 1/8 m", "k·x = 1/8 m ⇒ x = 0.0625 m^-1"),
+    ] {
+        let mut ws = sheet(defs);
+        let solved = ws.eval_statement(eq);
+        assert_eq!(solved.error, None, "{eq}");
+        assert_eq!(solved.display.as_deref(), Some(expected), "{eq}");
+    }
+}
+
+#[test]
 fn incompatible_shapes_and_singular_matrices_are_errors() {
     let sheet = sheet(&["A = ■(1&2&3@4&5&6)", "B = ■(7&8&9@10&11&12)", "S = ■(1&2@2&4)"]);
     for (expr, reason) in

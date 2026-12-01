@@ -1074,15 +1074,16 @@ impl Worksheet {
                 // with an unknown before it makes an equation; with every name known it is a
                 // result to refresh, and units alone (`a = m/s^2`) ask for a display unit.
                 let reciprocal = matches!(last, [Token { tok: Tok::Num(n), .. }, Token { tok: Tok::Slash, .. }, ..] if *n == 1.0);
-                let starts_with_value = starts_with_number(last) && !reciprocal;
-                let pure_display_unit =
-                    !starts_with_value && !last.is_empty() && requested_unit(last, len).ok().flatten().is_some_and(|u| written_unit(&u, 0)) && {
+                let pure_display_unit = (!starts_with_number(last) || reciprocal)
+                    && !last.is_empty()
+                    && requested_unit(last, len).ok().flatten().is_some_and(|u| written_unit(&u, 0))
+                    && {
                         let end0 = parts.first().and_then(|r| tokens.get(r.end)).map_or(len, |t| t.pos);
                         self.parse_expr(part(0), end0).ok().is_some_and(|l| self.unknowns(&l, &Expr::Num(0.0)).is_empty())
                     };
                 let reads_parameter = !pure_display_unit
                     && last.iter().any(|t| matches!(&t.tok, Tok::Ident(n) if self.scope.get(n).is_some() || self.scope.function(n).is_some()));
-                if starts_with_value || reads_parameter {
+                if (!pure_display_unit && starts_with_number(last)) || reads_parameter {
                     // For a formatted matrix, any trailing names are its display unit.
                     let has_unknown = if stale_matrix(last) > 0 {
                         self.parse_expr(part(0), len).is_ok_and(|l| !self.unknowns(&l, &Expr::Num(0.0)).is_empty())
