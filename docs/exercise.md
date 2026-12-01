@@ -556,7 +556,7 @@ An exercise can have a **results table** of its own, for the corrected copy:
 `exercise.resultsTable {"on": true}` (`"exercise": n`; by default the exercise at the caret, or
 the document's only one) puts it right after the exercise, `{"on": false}` takes it away, each in
 one undo step; without `on` the command only reads it → `{"exercise", "on", "rows": [{"question",
-"symbol", "value", "unit"}], "omitted"}`.
+"symbol", "value", "unit", "expected"?, "matches"?}], "omitted"}`.
 
 | Domanda | Simbolo | Valore | Unità |
 |---|---|---|---|
@@ -591,13 +591,36 @@ for (its exercise deleted, its setting off, or another exercise put in between) 
 exercise that asks for one gets it back right after it. The selection stays on its text when a
 table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs`).
 
+### Expected values
+
+For a calculation-mode question, set an expected quantity with
+`exercise.questions {"exercise": 1, "question": 1, "expected": {"value": "15 cm^2", "tolerance": "1%"}}`.
+Use a string as the target for every variant, or give targets by variant name, for example
+`"value": {"A": "15 cm^2", "B": "24 cm^2"}`. A variant omitted from the map skips the comparison.
+The question's settings report the stored `expected` object. Set `"expected": null` to clear it.
+The setting is kept with the answer space, including in .docx and .xmath files.
+
+The percentage is measured from the magnitude of the expected quantity. An absolute tolerance
+such as `"0.1 cm^2"` is inclusive and must have compatible units; one in degrees (`"1 °C"`, `"1 ℃"`,
+`"2 °F"`) is a temperature difference, never a temperature on its scale. Without a tolerance, the
+quantities must be equal within floating-point precision. The comparison uses the calculated
+quantity before display rounding, so `0.0015 m^2` matches `15 cm²`. If an existing scalar
+result has different dimensions from the proposed target, `exercise.questions` returns a
+parameter error. The tolerance inside `expected` applies to this comparison. The question's
+top-level `tolerance` still controls the interval shown on the answer line.
+
+For each checked row, `exercise.resultsTable` reports the selected target as the `expected`
+string and the comparison as the `matches` boolean. The table shows ✓ for a match and ✗ for
+a mismatch in its Check column. `exercise.check` reports `expected_result_mismatch` with
+the variant name and a jump position at the question, across all variants.
+
 ## Commands
 
 | Id | Does |
 |---|---|
 | `exercise.insert` | insert an exercise after the paragraph at the caret (`{"kind"?: "problem" \| "open" \| "choice" \| "trueFalse", "title"?, "text"?, "questions"?: [..]}`) |
 | `exercise.addQuestion` | add a question to the exercise at the caret (`{"text"?, "level"?: 0–2, "sub"?: bool}`) |
-| `exercise.questions` | a quiz's questions, or one question's settings (`{"question"?, "points"?, "height"?: cm, "grid"?, "spacing"?: mm, "correct"?}`) → `{"exercise", "kind", "questions", "total"}` |
+| `exercise.questions` | a quiz's questions, or one question's settings (`{"question"?, "points"?, "height"?: cm, "grid"?, "spacing"?: mm, "correct"?, "expected"?}`) → `{"exercise", "kind", "questions", "total"}` |
 | `exercise.addNote` | add a note (free text, not a question) after the questions (`{"text"?}`); disabled until the exercise has a question |
 | `equation.answer` | the equation at the caret is the result of question `n` (0: none) |
 | `exercise.info` | the exercise at the caret: number, title, questions with labels and levels, the equation's mark |
@@ -608,7 +631,7 @@ table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs
 | `exercise.show` | the parts shown (`{"exercise"?: n, "solution"?, "results"?: bool}`; in a series every exercise) → `{"series", "solution", "results", "grid", "exercises"}` |
 | `exercise.grid` | graph paper after the questions (`{"exercise"?: n, "on"?: bool}` and graph.set's parameters but `background`; in a series every exercise) |
 | `exercise.scores` | the scores table: insert or remove it (`{"on"}`), add, remove or rename a criterion (`{"add"}`, `{"remove": n}`, `{"rename": n, "name"}`), set points (`{"exercise": n, "criterion": n, "points"}`) → `{"on", "criteria", "points", "exercises"}` |
-| `exercise.resultsTable` | an exercise's results table: turn it on or off (`{"exercise"?: n, "on"?: bool}`) → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}], "omitted"}` |
+| `exercise.resultsTable` | an exercise's results table: turn it on or off (`{"exercise"?: n, "on"?: bool}`) → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit", "expected"?, "matches"?}], "omitted"}` |
 | `exercise.frontispiece` | add or remove the frontispiece (`{"on"?: bool}`) → `{"on"}` |
 | `exercise.data` | the data and variants of an exercise, with per-item errors |
 | `exercise.setData` | replace the data and variants (`{"exercise"?, "data": {"items", "variants", "active"}}`) |
@@ -633,7 +656,7 @@ table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs
 
 ## Next
 
-- A check against expected values; a summary per variant in the document (the assessment pack's Teacher Key already has a
+- A summary per variant in the document (the assessment pack's Teacher Key already has a
   synoptic table of every variant); statement data recalled into the solution as values.
 
 (Worked steps under a result, listed here before, are calc's Show Steps: [calc.md](calc.md).)
@@ -647,7 +670,7 @@ table comes or goes. Word sees an ordinary table (`cmd/exercise/results_table.rs
 - **Continuous validation across all variants** (`exercise.data` `"variantErrors"`): evaluates every variant `A..Z` in memory (sandbox calculations, CAD `Drawing::resolve` and degenerate geometry, and duplicate evaluated multiple-choice options) without mutating the document, showing `⚠` badges and tooltips in the Exercise tab's Variant list.
 - **Controlled variant generator** (`exercise.generateVariants`, Exercise tab › Calculation › *Generate Variants*): deterministically generates `count` clean variants within a bounded budget (`5,000` candidate evaluations) from discrete lists or `[min, max, step]` domains and result constraints (`maxDecimals`, `positiveResults`, `distinctFinalResults`, and `extra` predicates such as `L > b`).
 - **Inline parametric expressions** (`exercise.insertExpr`, `strix:expr`, `{{expr}}` / `{{expr -> unit}}`): evaluated live in the exercise's sandbox (in statements, questions, and multiple-choice options) with units styled in `Unit`.
-- **Assessment pre-flight check** (`Teaching › Assessment › Check Assessment`, which shows or hides the check pane, `view.checkPane`; `exercise.check`): pure diagnostic command inspecting all variants `A..Z`, choice keys and option collisions, linked subdocuments, unused initial data, missing solutions, score totals, laid-out answer heights, durations, and variant page counts, with click-to-jump positions.
+- **Assessment pre-flight check** (`Teaching › Assessment › Check Assessment`, which shows or hides the check pane, `view.checkPane`; `exercise.check`): pure diagnostic command inspecting all variants `A..Z`, choice keys and option collisions, expected result mismatches, linked subdocuments, unused initial data, missing solutions, score totals, laid-out answer heights, durations, and variant page counts, with click-to-jump positions.
 - **Assessment Pack batch export** (`Teaching › Assessment › Export Pack`, `file.exportPack`): exports in one step (folder or `.zip` on desktop, `.zip` download on `strix-web`) the Student PDF per variant (`Show = false`), the DSA Student PDF per variant (`design.dsa` active), and the Teacher Key PDF (`Show = true`, worked solutions, grading scale, and final **Multi-Variant Synoptic Table**).
 
 ## Templates
@@ -669,6 +692,7 @@ same commands the ribbon runs (`crates/engine/src/sample_calc.rs`), as the sampl
 
 ## Revision history
 
+- 2026-12-01: calculation questions can keep expected values with units and tolerances, shared or per variant. The results table shows the active variant’s check and the assessment check reports mismatches across all variants.
 - 2026-12-01: results table per exercise (`exercise.resultsTable`, `strix:resultsTable`): a row per result of each question (question, symbol, value, unit), rebuilt with the results summary, hidden with the solution, kept in .docx.
 - 2026-11-30: units per variant, review: an empty unit is the variant's own (`50 %` rewritten without the `%` was `0.5 %`); a reciprocal unit written whole (`n = 2 1/cm³`) is read as the unit, not as `2 1` per `/cm³`; converted values keep 15 significant digits (12 lost digits) and read back as written (`2·10^-6`); adding or removing a variant no longer gives a datum `units: null`, which `exercise.setData` refused.
 - 2026-11-30: Question Settings, from review: True and False written as options on lines of their own keep Options (shuffling, teacher notes), which they use, and say the student ticks among the options (`exercise.questions` reports `inline` for a statement answered on its line); the answer space's and result format's boxes (number boxes, style and rounding lists, the colour) keep to the boxes' column in a narrow pane instead of their own widths (the style list was 130 points wide whatever the column), and the form is never wider than the pane.
