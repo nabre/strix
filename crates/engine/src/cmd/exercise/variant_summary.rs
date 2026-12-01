@@ -213,18 +213,24 @@ fn rows_now(s: &Session) -> Vec<Vec<results_table::Row>> {
 }
 
 /// Every variant's rows, by variant then exercise: those of `s` for the variant it shows, those of
-/// a copy made in memory with the variant active for the others (`s` doesn't change).
-fn per_variant(s: &Session, count: usize) -> Vec<Vec<Vec<results_table::Row>>> {
+/// a copy made in memory with the variant active for the others (`s` doesn't change). `None` for a
+/// variant the copy couldn't be put in: its column stays empty rather than show another's values.
+fn per_variant(s: &Session, count: usize) -> Vec<Option<Vec<Vec<results_table::Row>>>> {
     (0..count)
         .map(|vi| {
             if shows_variant(s, vi) {
-                return rows_now(s);
+                return Some(rows_now(s));
             }
             let mut copy = s.fork_in_memory();
+            // Only worked out, never shown or saved: Restrict Editing (read only, forms…) would
+            // refuse the variant change, tracked changes would mark it.
+            copy.doc.settings.protection = None;
+            copy.doc.settings.protect_formatting = false;
+            copy.doc.settings.track_changes = false;
             // The copy's own summary would work out every variant again in it.
             remove_all(&mut copy);
             pack::apply_variant_to_session(&mut copy, vi);
-            rows_now(&copy)
+            shows_variant(&copy, vi).then(|| rows_now(&copy))
         })
         .collect()
 }
@@ -237,13 +243,14 @@ fn lines(s: &Session) -> (Vec<String>, Vec<Line>) {
     (names, merge(&all))
 }
 
-/// The rows of every variant (by variant, then exercise) side by side: the `k`th result of an
-/// exercise is one row, with a value from each variant (empty where a variant has none).
-fn merge(all: &[Vec<Vec<results_table::Row>>]) -> Vec<Line> {
-    let exercises = all.iter().map(Vec::len).max().unwrap_or(0);
+/// The rows of every variant (by variant, then exercise; `None` for a variant not worked out) side
+/// by side: the `k`th result of an exercise is one row, with a value from each variant (empty
+/// where a variant has none).
+fn merge(all: &[Option<Vec<Vec<results_table::Row>>>]) -> Vec<Line> {
+    let exercises = all.iter().flatten().map(Vec::len).max().unwrap_or(0);
     let mut out = Vec::new();
     for e in 0..exercises {
-        let of = |vi: usize| all.get(vi).and_then(|x| x.get(e)).map(Vec::as_slice).unwrap_or_default();
+        let of = |vi: usize| all.get(vi).and_then(Option::as_ref).and_then(|x| x.get(e)).map(Vec::as_slice).unwrap_or_default();
         let count = (0..all.len()).map(|vi| of(vi).len()).max().unwrap_or(0);
         for k in 0..count {
             let found: Vec<Option<&results_table::Row>> = (0..all.len()).map(|vi| of(vi).get(k)).collect();
@@ -767,6 +774,30 @@ mod tests {
         assert!(has_note(&s));
     }
 
+    /// From review, blocker 2: in a document protected read only, the copies inherited the
+    /// protection, the variant change was refused and column B showed variant A's values. Saved
+    /// protected and opened again, every column keeps its own values.
+    #[test]
+    fn read_only_keeps_every_variants_values() {
+        let mut s = test();
+        run(&mut s, "exercise.variantSummary", json!({"on": true}));
+        let before = grid(&s);
+        assert!(before.iter().skip(1).any(|r| r[3] != r[4]), "A and B differ: {before:?}");
+        s.doc.settings.protection = Some("readOnly".into());
+        let bytes = crate::io::save_bytes("ro.docx", &s.doc).unwrap();
+        let back = Session::new(crate::io::open_bytes("ro.docx", &bytes).unwrap());
+        assert_eq!(back.doc.settings.protection.as_deref(), Some("readOnly"));
+        assert_eq!(actives(&back), actives(&s));
+        // The quiz loses a result when reopened (with or without a summary): the problems' rows.
+        let problems = |g: &[Vec<String>]| g.iter().take_while(|r| !r[0].ends_with('3')).cloned().collect::<Vec<_>>();
+        assert_eq!(problems(&grid(&back)), problems(&before));
+        // Worked out again now, still protected: the same.
+        let (_, again) = lines(&back);
+        let b: Vec<&str> = again.iter().filter(|l| l.exercise < 2).map(|l| l.values[1].as_str()).collect();
+        let want: Vec<&str> = before.iter().skip(1).take(b.len()).map(|r| r[4].as_str()).collect();
+        assert_eq!(b, want);
+    }
+
     /// Units that differ between the variants go with each value; a result a variant lacks is
     /// empty in its column; past the row limit the last row counts the rest.
     #[test]
@@ -778,8 +809,11 @@ mod tests {
             unit: unit.into(),
             ..results_table::Row::default()
         };
-        let all = [vec![vec![row("a)", "1", "m"), row("b)", "2", "s")]], vec![vec![row("a)", "20", "cm")]]];
+        let all = [Some(vec![vec![row("a)", "1", "m"), row("b)", "2", "s")]]), Some(vec![vec![row("a)", "20", "cm")]])];
         let lines = merge(&all);
+        // A variant not worked out: an empty column, the others as they are.
+        let partial = merge(&[None, Some(vec![vec![row("a)", "20", "cm")]])]);
+        assert_eq!((partial[0].values.clone(), partial[0].unit.as_str()), (vec![String::new(), "20".to_string()], "cm"));
         assert_eq!(lines.len(), 2);
         assert_eq!((lines[0].values.clone(), lines[0].unit.as_str()), (vec!["1 m".to_string(), "20 cm".to_string()], ""));
         assert_eq!((lines[1].values.clone(), lines[1].unit.as_str()), (vec!["2".to_string(), String::new()], "s"));

@@ -637,7 +637,9 @@ end), `{"on": false}` takes it away, each in one undo step; without `on` the com
 - each **row** is what the exercise's results table would show in that variant (question, symbol,
   value, unit, Question Settings' result format and the decimal comma included): the values are
   worked out in a copy of the document made in memory with the variant active in every exercise,
-  so the variants shown in the document **don't change**; when the variants give a result in
+  so the variants shown in the document **don't change** (a document protected with Restrict
+  Editing or tracking changes included: the copy is only worked out; a variant it can't be put in
+  leaves its column empty rather than show another's values); when the variants give a result in
   different units, each value carries its own and the unit column is empty;
 - it is **rebuilt with the results summary**: other data, another working or another result
   format, and every column follows; the headings are in the document's language;
