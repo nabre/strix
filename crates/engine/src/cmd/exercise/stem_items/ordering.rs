@@ -23,9 +23,54 @@ const EMPTY_ROW: &str = "…";
 /// The order the items are shown in for `data`'s active variant: `order[row]` is the item
 /// (0-based, in the right order) on that row. Never the right order with two items or more,
 /// so the students' copy gives nothing away.
+///
+/// The same on every platform: the seed and the arithmetic are 64-bit whatever `usize` is, so
+/// the web build (32-bit WebAssembly) regenerates the rows of a .docx exactly as the desktop
+/// printed them.
 pub(in crate::cmd::exercise) fn order(data: &ExerciseData, ex: usize, question: usize, count: usize) -> Vec<usize> {
     let name = data.variants.get(data.active).map_or("A", String::as_str);
-    super::super::items_ext::choice_permutation(ex, question, name, data.active.saturating_add(1), "A", count, true)
+    let mut perm: Vec<usize> = (0..count).collect();
+    if count < 2 {
+        return perm;
+    }
+    let mut rng = seed(wide(ex), wide(question), name);
+    shuffle(&mut perm, &mut rng);
+    if perm.iter().copied().eq(0..count) {
+        perm.rotate_left(1 + data.active % (count - 1));
+    }
+    perm
+}
+
+/// `n` as 64 bits (saturating: never reached, an exercise or question index is small).
+fn wide(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// FNV-1a of the exercise, the question (8 little-endian bytes each) and the variant's name.
+fn seed(ex: u64, question: u64, variant: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in ex.to_le_bytes().into_iter().chain(question.to_le_bytes()).chain(variant.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// The next number of a SplitMix64 sequence.
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Fisher–Yates with `rng`, the index drawn modulo in 64 bits before it becomes a `usize`.
+fn shuffle(perm: &mut [usize], rng: &mut u64) {
+    for i in (1..perm.len()).rev() {
+        let j = usize::try_from(splitmix64(rng) % wide(i).saturating_add(1)).unwrap_or(0);
+        perm.swap(i, j);
+    }
 }
 
 /// The letter of row `k`: A, B, C…
@@ -266,6 +311,9 @@ mod tests {
         }
         assert_eq!(order(&a, 0, 0, 1), [0]);
         assert!(order(&a, 0, 0, 0).is_empty());
+        // Pinned: computed in 64 bits, so 32-bit WebAssembly gives the same rows.
+        assert_eq!(order(&a, 0, 0, 4), [1, 3, 2, 0], "first exercise, first question, variant A");
+        assert_eq!(order(&b, 0, 0, 4), [0, 3, 2, 1], "variant B");
         // In the document: changing variant reorders the rows; back, the order is the same.
         let mut s = quiz();
         run(
