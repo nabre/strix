@@ -44,6 +44,7 @@ pub mod data_line;
 mod delete;
 mod dsa;
 mod dsa_runs;
+mod expected;
 pub(crate) mod expr;
 mod front;
 mod go_working;
