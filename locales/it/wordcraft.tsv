@@ -4208,3 +4208,84 @@ structure	Values at the ends of the stretch and at M's extremes:	Valori agli est
 	Round the result to a multiple of this: 0.05, 0.5 cm; empty: by the decimal places	Arrotonda il risultato a un multiplo di questo valore: 0,05, 0,5 cm; vuoto: secondo le cifre decimali
 	The student works it out in the blank answer space and writes the result on the answer line; the corrected copy shows your working and its result, calculated with the exercise's data.	Lo studente svolge il calcolo nello spazio bianco e scrive il risultato sulla riga della risposta; la copia corretta mostra il tuo svolgimento e il suo risultato, calcolato con i dati dell'esercizio.
 	The student draws in the blank answer space; the corrected copy shows your CAD drawing in it.	Lo studente disegna nello spazio bianco; la copia corretta vi mostra il tuo disegno CAD.
+# Strix (2026-12-01): CAD constraints and driving dimensions, ordering questions, results table.
+	Results Table	Tabella dei risultati
+	Ordering	Ordinamento
+	The student writes each item's position in the box in front of it, the items shuffled; the corrected copy writes the right positions. Write the items here in the right order.	Lo studente scrive la posizione di ogni elemento nella casella davanti, con gli elementi mescolati; la copia corretta scrive le posizioni giuste. Scrivi qui gli elementi nell'ordine giusto.
+	Items	Elementi
+	No item yet: write the first one below.	Nessun elemento ancora: scrivi il primo qui sotto.
+	Remove Item	Rimuovi elemento
+	New Item	Nuovo elemento
+	Add Item	Aggiungi elemento
+	Add the item written above at the end of the list	Aggiungi l'elemento scritto sopra alla fine dell'elenco
+	the answer holds a table, which an ordering question can't keep: move or delete the table first	la risposta contiene una tabella, che una domanda di ordinamento non può conservare: sposta o elimina prima la tabella
+	Add CAD Constraint	Aggiungi vincolo CAD
+	CAD Constraints	Vincoli CAD
+	Set CAD Constraint	Imposta vincolo CAD
+	Remove CAD Constraint	Rimuovi vincolo CAD
+	Constraints	Vincoli
+	Constraint	Vincolo
+	Show\nConstraints	Mostra\nvincoli
+	Show the constraints' symbols beside the geometry (never printed)	Mostra i simboli dei vincoli accanto alla geometria (mai stampati)
+	Parallel	Parallelo
+	Coincident	Coincidente
+	Equal	Uguale
+	Fix	Fissa
+	Horizontal constraint: a line, or two points, kept level	Vincolo orizzontale: una linea, o due punti, mantenuti in orizzontale
+	Vertical constraint: a line, or two points, kept plumb	Vincolo verticale: una linea, o due punti, mantenuti in verticale
+	Parallel constraint: two lines kept parallel	Vincolo di parallelismo: due linee mantenute parallele
+	Perpendicular constraint: two lines kept at a right angle	Vincolo di perpendicolarità: due linee mantenute ad angolo retto
+	Coincident constraint: two points together, or a point on a line or circle	Vincolo di coincidenza: due punti insieme, o un punto su una linea o un cerchio
+	Tangent constraint: a line and a circle, or two circles, touching	Vincolo di tangenza: una linea e un cerchio, o due cerchi, tangenti
+	Equal constraint: two lines of the same length, or two circles of the same radius	Vincolo di uguaglianza: due linee della stessa lunghezza, o due cerchi dello stesso raggio
+	Fix constraint: a point or an object held where it is	Vincolo fisso: un punto o un oggetto bloccato dov'è
+	Driving distance: two points, a point and a line, or a line's length; a number or a parameter	Distanza guidante: due punti, un punto e una linea, o la lunghezza di una linea; un numero o un parametro
+	Driving radius: a circle or arc; a number or a parameter	Raggio guidante: un cerchio o un arco; un numero o un parametro
+	Driving angle: a line from the x axis, or two lines; degrees or a parameter	Angolo guidante: una linea dall'asse x, o due linee; gradi o un parametro
+	Constraint: pick the geometry	Vincolo: seleziona la geometria
+	Horizontal: pick a line, or its first point	Orizzontale: scegli una linea o il suo primo punto
+	Horizontal: pick the second point	Orizzontale: scegli il secondo punto
+	Vertical: pick a line, or its first point	Verticale: scegli una linea o il suo primo punto
+	Vertical: pick the second point	Verticale: scegli il secondo punto
+	Parallel: pick the first line	Parallelo: scegli la prima linea
+	Parallel: pick the line to keep parallel to it	Parallelo: scegli la linea da mantenere parallela
+	Perpendicular: pick the first line	Perpendicolare: scegli la prima linea
+	Perpendicular: pick the second line	Perpendicolare: scegli la seconda linea
+	Coincident: pick a point, or the line or circle a point goes on	Coincidente: scegli un punto, oppure la linea o il cerchio su cui va un punto
+	Coincident: pick the other point, or the line or circle it goes on	Coincidente: scegli l'altro punto, oppure la linea o il cerchio su cui va
+	Coincident: pick the point that goes on it	Coincidente: scegli il punto che vi coincide
+	Tangent: pick a line, circle or arc	Tangente: scegli una linea, un cerchio o un arco
+	Tangent: pick the circle or arc it touches	Tangente: scegli il cerchio o l'arco a cui è tangente
+	Tangent: pick the line, circle or arc it touches	Tangente: scegli la linea, il cerchio o l'arco a cui è tangente
+	Equal: pick a line, circle or arc	Uguale: scegli una linea, un cerchio o un arco
+	Equal: pick the line of the same length	Uguale: scegli la linea della stessa lunghezza
+	Equal: pick the circle or arc of the same radius	Uguale: scegli il cerchio o l'arco dello stesso raggio
+	Fix: pick a point or an object to hold where it is	Fissa: scegli un punto o un oggetto da bloccare dov'è
+	Distance: pick a point or a line	Distanza: scegli un punto o una linea
+	Distance: pick the second point, or a line	Distanza: scegli il secondo punto o una linea
+	Distance: pick a point (Enter: the line's length)	Distanza: scegli un punto (Invio: lunghezza della linea)
+	Radius: pick a circle or arc	Raggio: scegli un cerchio o un arco
+	Angle: pick a line	Angolo: scegli una linea
+	Angle: pick the second line (Enter: from the x axis)	Angolo: scegli la seconda linea (Invio: rispetto all'asse x)
+	start	inizio
+	end	fine
+	centre	centro
+	point	punto
+	segment	segmento
+	vertex	vertice
+	Type a number or a parameter of the calculations	Scrivi un numero o un parametro dei calcoli
+	type the value, a number or a parameter of the calculations (L, b/2)	scrivi il valore, un numero o un parametro dei calcoli (L, b/2)
+	Enter keeps	Invio mantiene
+	Type the value, or press Enter to keep the measured one	Scrivi il valore, oppure premi Invio per mantenere quello misurato
+	Nothing there that this constraint takes	Lì non c'è nulla che questo vincolo accetti
+	Type the value: this geometry has no measure	Scrivi il valore: questa geometria non ha una misura
+	Constraints in conflict	Vincoli in conflitto
+	not added, nothing moved	non aggiunto, nulla spostato
+	Constraints: solved	Vincoli: risolti
+	Constraints not met	Vincoli non rispettati
+	Met	Rispettato
+	Not met	Non rispettato
+	Delete constraint	Elimina vincolo
+	Remove the constraint (Del); the geometry stays where it is	Rimuovi il vincolo (Canc); la geometria resta dov'è
+	A value takes a number or a parameter of the calculations (L, b/2)	Il valore accetta un numero o un parametro dei calcoli (L, b/2)
+	Drive the value by a parameter of the calculations	Guida il valore con un parametro dei calcoli
