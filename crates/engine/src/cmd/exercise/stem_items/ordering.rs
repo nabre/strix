@@ -644,6 +644,33 @@ mod tests {
         assert_eq!(run(&mut s, "exercise.questions", json!({"exercise": 1}))["questions"][0]["points"], 3.0);
     }
 
+    /// With no `question`, the one at the caret is converted and gets the settings: it is found
+    /// before the conversion, which moves the caret's paragraphs (the second question got them).
+    #[test]
+    fn exercise_questions_with_the_question_at_the_caret_sets_that_one() {
+        let mut s = Session::new(Document::new());
+        run(
+            &mut s,
+            "exercise.insert",
+            json!({"kind": "choice", "questions": [
+                {"text": "Prima", "points": 3, "choices": ["Uno", "Due", "Tre", "Quattro"]},
+                {"text": "Seconda", "points": 2, "choices": ["Cinque", "Sei"]},
+            ]}),
+        );
+        let last = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| super::super::super::plain(p).ends_with("Quattro"))).unwrap();
+        // At the end of its text, before the control ends closing the paragraph.
+        let end = s.doc.body[last].as_para().map_or(0, |p| p.text.trim_end_matches(OBJ).len());
+        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [last], "off": end}}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "type": "ordering", "items": ["X", "Y", "Z"], "points": 9}));
+        let (first, second) = (&st["questions"][0], &st["questions"][1]);
+        assert_eq!(first["type"], "ordering", "{st}");
+        assert_eq!(first["items"], json!(["X", "Y", "Z"]), "{st}");
+        assert_eq!(first["points"], 9.0, "{st}");
+        assert_eq!(second["type"], "choice", "{st}");
+        assert_eq!(second["points"], 2.0, "{st}");
+        assert_eq!(second["choices"], json!(["Cinque", "Sei"]), "{st}");
+    }
+
     /// Items set through `exercise.questions` or Add Question: rows added and removed in place,
     /// clipped as options are, at most 26.
     #[test]

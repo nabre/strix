@@ -2054,10 +2054,9 @@ pub(super) fn set_question_points(s: &mut Session, v: &Value) -> CmdResult {
 pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     let e = super::target(s, v)?;
     // A mode asked for: the question converted as Question Mode does, then the other settings
-    // (an ordering's `items`) applied to it.
-    if v.get("type").is_some() {
-        retype(s, v, e)?;
-    }
+    // (an ordering's `items`) applied to it. The question is found before the conversion, which
+    // moves the paragraphs the caret finds it by.
+    let retyped = if v.get("type").is_some() { Some(retype(s, v, e)?) } else { None };
     let layout = scan(s);
     let ex = layout.exercises.get(e).ok_or_else(|| CmdError::Params("no such exercise".into()))?;
     let changes = ["points", "height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales", "items"]
@@ -2067,10 +2066,11 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
         return Ok(state(s, e));
     }
     let its = items(s, &layout, e);
-    let q = match p::u64(v, "question") {
-        Some(n) if n >= 1 => usize::try_from(n - 1).unwrap_or(usize::MAX),
-        Some(_) => return Err(CmdError::Params("question: 1-based".into())),
-        None => question_at_caret(s, &layout, e).ok_or_else(|| CmdError::Params("question: which one (1-based)".into()))?,
+    let q = match (retyped, p::u64(v, "question")) {
+        (Some(q), _) => q,
+        (None, Some(n)) if n >= 1 => usize::try_from(n - 1).unwrap_or(usize::MAX),
+        (None, Some(_)) => return Err(CmdError::Params("question: 1-based".into())),
+        (None, None) => question_at_caret(s, &layout, e).ok_or_else(|| CmdError::Params("question: which one (1-based)".into()))?,
     };
     let it = its.get(q).ok_or_else(|| CmdError::Params("no such question".into()))?;
     let format = v.get("resultFormat").map(super::result_format::parse).transpose()?;
@@ -2139,8 +2139,9 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
 
 /// `exercise.questions`' `type`: converts the question (`question`, or the one at the caret) of
 /// exercise `e` with [`set_mode`] when it is in another mode. The mode a question reports is
-/// no change: `choice` leaves a true/false question as it is, `trueFalse` makes one.
-fn retype(s: &mut Session, v: &Value, e: usize) -> Result<(), CmdError> {
+/// no change: `choice` leaves a true/false question as it is, `trueFalse` makes one. The
+/// question (0-based), for the other settings.
+fn retype(s: &mut Session, v: &Value, e: usize) -> Result<usize, CmdError> {
     const TYPES: &str = "type: open, choice, trueFalse, calc, drawing, worked, cloze, matching or ordering";
     let ty = v.get("type").and_then(Value::as_str).ok_or_else(|| CmdError::Params(TYPES.into()))?;
     let want = Mode::parse(ty).ok_or_else(|| CmdError::Params(TYPES.into()))?;
@@ -2158,7 +2159,7 @@ fn retype(s: &mut Session, v: &Value, e: usize) -> Result<(), CmdError> {
     if it.settings.mode != want || (ty == "trueFalse" && !it.settings.true_false) {
         set_mode(s, &json!({"exercise": e + 1, "question": q + 1, "type": ty}))?;
     }
-    Ok(())
+    Ok(q)
 }
 
 fn apply_choice_edits(s: &mut Session, (a, b): (usize, usize), v: &Value, shown: bool) {
