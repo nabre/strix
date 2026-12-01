@@ -105,6 +105,19 @@ fn matrix_products_and_inverse_preserve_units() {
 }
 
 #[test]
+fn matrix_division_by_scalar_and_denominator_units() {
+    let mut ws = sheet(&["K = ■(2&-1@-1&2) kN/m", "A = ■(1&2@3&4)", "R = ■(1&0@0&1) 1/m"]);
+    shows(&mut ws, "K =", "K = ■(2&-1@-1&2) kN/m");
+    shows(&mut ws, "K·[1; 1] m = kN", "K·[1; 1] m = [1; 1] kN");
+    shows(&mut ws, "R =", "R = ■(1&0@0&1) 1/m");
+    shows(&mut ws, "A/2 =", "A/2 = ■(0.5&1@1.5&2)");
+    assert_eq!(ws.eval_expr("A/0"), Err(CalcError::DivisionByZero));
+    assert_eq!(ws.eval_expr("A/(0 m)"), Err(CalcError::DivisionByZero));
+    assert!(matches!(ws.eval_expr("A/(2 ± 0.1)"), Err(CalcError::Domain { .. })));
+    assert_eq!(ws.eval_expr("■(1e200&0@0&1)/1e-200"), Err(CalcError::Overflow));
+}
+
+#[test]
 fn incompatible_shapes_and_singular_matrices_are_errors() {
     let sheet = sheet(&["A = ■(1&2&3@4&5&6)", "B = ■(7&8&9@10&11&12)", "S = ■(1&2@2&4)"]);
     for (expr, reason) in

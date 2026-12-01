@@ -431,13 +431,14 @@ pub(crate) fn is_quantity(expr: &Expr) -> bool {
     matches!(expr, Expr::Bin(BinOp::Mul, n, u) if matches!(**n, Expr::Num(_)) && is_units(u))
 }
 
-/// Numbers alone: a number, a vector of numbers, a power of numbers (`10^3`), negated. Units
-/// right after one are read as units, as after a number (`[4; 5; 6] m`, `10³ m`).
+/// Numbers alone: a number, a vector or matrix of numbers, a power of numbers (`10^3`), negated.
+/// Units right after one are read as units, as after a number (`[4; 5; 6] m`, `10³ m`).
 pub(crate) fn is_numeric(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_) => true,
         Expr::Neg(inner) => is_numeric(inner),
         Expr::Vector(items) => !items.is_empty() && items.iter().all(is_numeric),
+        Expr::Call(Func::Matrix, items) => items.len() > 1 && items.iter().all(is_numeric),
         Expr::Bin(BinOp::Pow, base, exp) => is_numeric(base) && is_numeric(exp),
         _ => false,
     }

@@ -280,8 +280,16 @@ impl Ctx<'_> {
                 exact(*q)?;
                 a.map_values(a.dim.try_mul(q.dim)?, |x| x * q.value)?
             }
+            (BinOp::Div, Value::Matrix(a), Value::Scalar(q)) => {
+                self.charge(a.values.len())?;
+                exact(*q)?;
+                if q.value == 0.0 {
+                    return Err(CalcError::DivisionByZero);
+                }
+                a.map_values(a.dim.try_div(q.dim)?, |x| x / q.value)?
+            }
             (BinOp::Pow, _, _) => return Err(POWER),
-            _ => return Err(CalcError::Structure("matrix operands must match the operation: +, − or ·")),
+            _ => return Err(CalcError::Structure("matrix operands must match the operation: +, −, · or /")),
         };
         Ok(Value::Matrix(matrix))
     }
