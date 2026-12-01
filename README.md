@@ -483,21 +483,23 @@ command is tested with hostile parameters.
 Done:
 
 1. **Worksheet**: parameters with units, live results, errors, the Calculate button.
-2. **One `=`**: definitions, results, solving for one unknown, checks and comparisons, working
-   units, number format, unit hints, solution steps.
-3. **Ranges, vectors, Σ/∏**, derivatives, integrals and limits.
+2. **One `=`**: definitions, results, solving for one unknown and systems of equations across
+   regions, checks and comparisons, working units, number format, unit hints, solution steps.
+3. **Ranges, vectors, matrices with units, Σ/∏**, derivatives, integrals and limits.
 4. **Calculated tables**, with their own tab.
-5. **Exercises**: locked structure, sandbox, repeated questions, results summary, data and
-   variants (generated and checked), the Exercise and Series tabs and the panes beside the
-   document.
-6. **Question modes**: open, multiple choice, true/false, inline completion, calculation and CAD
-   drawing questions mixed in one quiz, the students' and the corrected copy from one file.
+5. **Exercises**: locked structure, sandbox, repeated questions, results summary and a results
+   table per exercise, data and variants (generated and checked), the Exercise and Series tabs
+   and the panes beside the document.
+6. **Question modes**: open, multiple choice, true/false, inline completion, calculation, CAD
+   drawing and ordering questions mixed in one quiz. Edit the ordering items in Question Settings
+   and produce the students' and corrected copies from one file.
 7. **Tests**: master documents that assemble a test from an archive of one file per exercise,
    frontispiece, parts shown, archive properties, DSA formatting; the check before printing and
    the export of every copy in one step.
 8. **Scores and grading**: the scores table and the grading scale from points to marks.
 9. **CAD**: parametric drawings in the document, redrawn with the calculations; the editor with
-   exact snaps, grips, dimensions, hatches and the modify tools.
+   exact snaps, grips, dimensions, hatches, modify tools, geometric constraints and driving
+   dimensions tied to numbers or worksheet expressions.
 10. **Plots**: functions, parametric and polar curves, data with regression, their analysis
     written as calculations.
 11. **Plane structures**: beams, frames and trusses solved and drawn with reactions and N, T, M
@@ -505,12 +507,8 @@ Done:
     follows the structure, exercises on a structure.
 12. **Word round trip**: Strix objects stay live through `.docx` files saved by Word.
 
-Next: being defined (see [ROADMAP.md](ROADMAP.md)). Noted so far:
-
-- Calculations: systems of equations across regions, matrices.
-- Exercises: a results table per exercise and checks against expected values; a summary per
-  variant; ordering questions.
-- CAD: driving dimensions with geometric constraints.
+Next: checks against expected values, a summary per variant in the document, and controls for
+exercise results in the interface (see [ROADMAP.md](ROADMAP.md)).
 
 Progress log: [ROADMAP.md](ROADMAP.md). The document editor's plan is
 [WordCraft's roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md).
