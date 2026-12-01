@@ -133,12 +133,16 @@ impl Expected {
                 Tolerance::Relative(percent / 100.0)
             }
             Some(text) => {
-                let (number, unit) = super::data_line::split_value_unit(text);
+                // `℃` and `℉` are spelled out first, as the calc lexer reads them: neither the split
+                // nor the unit table knows them, and the expression below would take `1 ℃` as the
+                // temperature 274.15 K instead of the size of one degree.
+                let text = text.replace('\u{2103}', "°C").replace('\u{2109}', "°F");
+                let (number, unit) = super::data_line::split_value_unit(&text);
                 let delta = if let Some(unit) = strix_calc::unit(&unit) {
                     // A tolerance in degrees uses the size of a degree without the scale's offset.
                     quantity(&ws, &number).and_then(|number| number.try_mul(unit).ok())
                 } else {
-                    quantity(&ws, text)
+                    quantity(&ws, &text)
                 };
                 let delta = delta
                     .filter(|delta| delta.dim == target.dim && delta.value >= 0.0)
@@ -302,6 +306,46 @@ mod tests {
         assert!(row(&mut s).get("expected").is_none());
         assert!(row(&mut s).get("matches").is_none());
         assert!(issues(&mut s).is_empty());
+    }
+
+    /// An exercise whose question gives a temperature, `T = 25 °C` in variant A.
+    fn temperature() -> Session {
+        let mut s = Session::new(Document::from_text("Intro"));
+        run(&mut s, "exercise.insert", json!({"kind": "calc", "questions": ["Find the temperature."]}));
+        run(
+            &mut s,
+            "exercise.setData",
+            json!({"exercise": 1, "data": {
+                "items": [{"symbol": "t", "description": "temperature", "unit": "°C", "values": ["25"]}],
+                "variants": ["A"],
+                "active": 0
+            }}),
+        );
+        let (start, _) = items::items(&s, &scan(&s), 0)[0].answer.unwrap();
+        s.sel = Selection::caret(Pos::new(StoryRef::Body, body_path(start), OBJ.len_utf8()));
+        run(&mut s, "calc.insert", json!({"text": "T = t = °C", "display": true}));
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        s
+    }
+
+    #[test]
+    fn a_temperature_tolerance_is_a_difference_whatever_the_degree_sign() {
+        let mut s = temperature();
+        assert_eq!(row(&mut s)["value"], "25");
+        for degree in ["°C", "\u{2103}", "degC"] {
+            set(&mut s, json!({"value": "20 °C", "tolerance": format!("1 {degree}")}));
+            assert_eq!(row(&mut s)["matches"], false, "1 {degree}");
+            assert_eq!(issues(&mut s).len(), 1, "1 {degree}");
+            set(&mut s, json!({"value": "20 °C", "tolerance": format!("5 {degree}")}));
+            assert_eq!(row(&mut s)["matches"], true, "5 {degree}");
+            assert!(issues(&mut s).is_empty(), "5 {degree}");
+        }
+        for degree in ["°F", "\u{2109}", "degF"] {
+            set(&mut s, json!({"value": "20 °C", "tolerance": format!("9 {degree}")}));
+            assert_eq!(row(&mut s)["matches"], true, "9 {degree}");
+            set(&mut s, json!({"value": "20 °C", "tolerance": format!("8 {degree}")}));
+            assert_eq!(row(&mut s)["matches"], false, "8 {degree}");
+        }
     }
 
     #[test]

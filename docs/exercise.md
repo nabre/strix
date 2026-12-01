@@ -601,7 +601,8 @@ The question's settings report the stored `expected` object. Set `"expected": nu
 The setting is kept with the answer space, including in .docx and .xmath files.
 
 The percentage is measured from the magnitude of the expected quantity. An absolute tolerance
-such as `"0.1 cm^2"` is inclusive and must have compatible units. Without a tolerance, the
+such as `"0.1 cm^2"` is inclusive and must have compatible units; one in degrees (`"1 °C"`, `"1 ℃"`,
+`"2 °F"`) is a temperature difference, never a temperature on its scale. Without a tolerance, the
 quantities must be equal within floating-point precision. The comparison uses the calculated
 quantity before display rounding, so `0.0015 m^2` matches `15 cm²`. If an existing scalar
 result has different dimensions from the proposed target, `exercise.questions` returns a
