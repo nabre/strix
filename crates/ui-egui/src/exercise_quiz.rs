@@ -512,6 +512,28 @@ fn item_box_w(avail: f32, signs: f32, spacing: f32) -> f32 {
 /// The narrowest an item's box gets in a narrow pane.
 const MIN_ITEM_W: f32 = 36.0;
 
+/// `items` after the changes made in one frame, `edits` in the order they were made (pure,
+/// tested): an item renamed and moved with one click (the click leaves its box, which gives its
+/// text, and presses the button) is renamed first, then moved. A change that removes an item
+/// shifts the rows after it, so a later change on a row is left out (adding at the end is not);
+/// `None` when nothing changes.
+fn apply_item_edits(items: &[String], edits: &[ItemEdit]) -> Option<Vec<String>> {
+    let mut now = items.to_vec();
+    let mut changed = false;
+    let mut rows_moved = false;
+    for edit in edits {
+        if rows_moved && !matches!(edit, ItemEdit::Add(_)) {
+            continue;
+        }
+        if let Some(next) = edited_items(&now, edit) {
+            rows_moved |= next.len() < now.len();
+            now = next;
+            changed = true;
+        }
+    }
+    changed.then_some(now)
+}
+
 /// A small button drawn with a sign, named for screen readers by `name` (its tooltip too).
 fn sign_button(ui: &mut Ui, enabled: bool, sign: &str, name: &str) -> egui::Response {
     let r = ui.add_enabled(enabled, egui::Button::new(sign).small());
@@ -529,7 +551,9 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
     if items.is_empty() {
         crate::pane_kit::note(ui, tl!("No item yet: write the first one below."));
     }
-    let mut edit = None;
+    // Every change of this frame, in order: a box left by a click on a button gives its text in
+    // the same frame as the button's click.
+    let mut edits = Vec::new();
     let n = items.len().min(MAX_ITEMS);
     let signs = ui.data(|d| d.get_temp::<f32>(signs_w_id())).unwrap_or(SIGNS_W);
     let w = item_box_w(ui.available_width(), signs, ui.spacing().item_spacing.x);
@@ -546,7 +570,7 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
                 draft_box(ui, ("exercise_ordering_item", ex, k, j), number.inner, item, true, false)
             });
             if let Some(text) = typed.inner {
-                edit = Some(ItemEdit::Rename(j, text));
+                edits.push(ItemEdit::Rename(j, text));
             }
             let up = sign_button(ui, j > 0, "▲", tl!("Move Up"));
             let down = sign_button(ui, j + 1 < n, "▼", tl!("Move Down"));
@@ -558,13 +582,13 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
                 ui.ctx().request_repaint();
             }
             if up.clicked() {
-                edit = Some(ItemEdit::Up(j));
+                edits.push(ItemEdit::Up(j));
             }
             if down.clicked() {
-                edit = Some(ItemEdit::Down(j));
+                edits.push(ItemEdit::Down(j));
             }
             if remove.clicked() {
-                edit = Some(ItemEdit::Remove(j));
+                edits.push(ItemEdit::Remove(j));
             }
         });
     }
@@ -586,10 +610,10 @@ fn items_settings(app: &mut WordApp, ui: &mut Ui, ex: u64, k: usize, q: &Value, 
     let r = ui.add_enabled(can_add, egui::Button::new(tl!("Add Item")).small());
     add |= r.on_hover_text(tl!("Add the item written above at the end of the list")).clicked();
     if add && can_add {
-        edit = Some(ItemEdit::Add(draft.clone()));
+        edits.push(ItemEdit::Add(draft.clone()));
         ui.data_mut(|d| d.remove::<String>(draft_id));
     }
-    if let Some(next) = edit.and_then(|e| edited_items(&items, &e)) {
+    if let Some(next) = apply_item_edits(&items, &edits) {
         set(app, json!({"items": next}));
     }
 }
@@ -978,6 +1002,15 @@ mod tests {
         assert_eq!(ok(ItemEdit::Rename(9, "X".into())), None);
         let full: Vec<String> = (0..super::MAX_ITEMS).map(|i| i.to_string()).collect();
         assert_eq!(edited_items(&full, &ItemEdit::Add("more".into())), None, "at most 26 items");
+        // One frame's changes, in order (blocker 1 in review): renamed, then moved.
+        let all = |edits: &[ItemEdit]| super::apply_item_edits(&items, edits).map(|v| v.join(","));
+        assert_eq!(all(&[ItemEdit::Rename(2, "Z".into()), ItemEdit::Up(2)]).as_deref(), Some("A,Z,B"));
+        assert_eq!(all(&[ItemEdit::Rename(0, "Z".into()), ItemEdit::Add("D".into())]).as_deref(), Some("Z,B,C,D"));
+        // An item emptied away shifts the rows after it: a change on a row after that is left out.
+        assert_eq!(all(&[ItemEdit::Rename(1, "".into()), ItemEdit::Up(1)]).as_deref(), Some("A,C"));
+        assert_eq!(all(&[ItemEdit::Rename(1, "".into()), ItemEdit::Add("D".into())]).as_deref(), Some("A,C,D"));
+        assert_eq!(all(&[ItemEdit::Up(0), ItemEdit::Rename(1, "B".into())]), None);
+        assert_eq!(all(&[]), None);
         // The boxes: what the number and the buttons leave, never too narrow to type in.
         assert_eq!(super::item_box_w(200.0, 90.0, 8.0), 200.0 - super::NUMBER_W - 90.0 - 16.0);
         assert_eq!(super::item_box_w(60.0, 90.0, 8.0), super::MIN_ITEM_W);
@@ -1005,6 +1038,26 @@ mod tests {
 
     fn quiz_question(h: &mut egui_kittest::Harness<'_, WordApp>) -> Value {
         h.state_mut().session.run("exercise.questions", &json!({"exercise": 1})).unwrap()["questions"][0].clone()
+    }
+
+    /// Found in review (blocker 1): an item renamed and then moved with ▲ straight away, without
+    /// Enter, lost its new text: the click took the box's focus and pressed the button in the same
+    /// frame, and the move replaced the rename. Both apply, the rename first.
+    #[test]
+    fn moving_an_item_just_renamed_keeps_its_new_text() {
+        use egui::accesskit::Role;
+        let mut h = quiz_pane(json!({"text": "Order the steps", "type": "ordering", "items": ["Primo", "Secondo"]}));
+        h.ctx.data_mut(|d| d.insert_temp(super::open_id(1, 0), true));
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, "2.").click();
+        h.run_steps(3);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::TextInput, "2.").type_text("Ultimo");
+        h.run_steps(1);
+        h.query_all_by_label(tl!("Move Up")).nth(1).unwrap().click();
+        h.run_steps(3);
+        assert_eq!(quiz_question(&mut h)["items"], json!(["Ultimo", "Primo"]));
     }
 
     /// An ordering question's items, in a narrow pane too: every box and button stays inside it,
