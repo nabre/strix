@@ -695,7 +695,7 @@ fn question_blocks(
     }
     let mut out = vec![q];
     if set.mode == Mode::Ordering {
-        out.push(super::stem_items::ordering::answer_para(STYLE_ANSWER, answer, set.items.len()));
+        out.push(super::stem_items::ordering::answer_para(STYLE_ANSWER, answer, set.items.len(), 1));
         return out;
     }
     if set.mode == Mode::Matching {
@@ -2274,9 +2274,22 @@ pub(super) fn set_mode(s: &mut Session, v: &Value) -> CmdResult {
     }
     let set = set.sanitized();
 
-    if matches!(new_mode, Mode::Matching | Mode::Ordering) && old_mode != new_mode {
+    // An answer the teacher wrote (a working, a text, a drawing) is kept, hidden, under an
+    // ordering's rows, and comes back when the question goes to a mode written in the same way.
+    let written = |m: Mode| !matches!(m, Mode::Choice | Mode::Matching | Mode::Ordering);
+    let mut range = (a, b);
+    if new_mode == Mode::Ordering && written(old_mode) && all_paras(s, (a, b)) {
+        keep_for_ordering(s, (a, b), outer, &set)?;
+    } else if matches!(new_mode, Mode::Matching | Mode::Ordering) && old_mode != new_mode {
         convert_non_choice(s, (a, b), outer, new_mode, &set)?;
     } else {
+        if old_mode == Mode::Ordering
+            && written(new_mode)
+            && let Some(kept) = restore_from_ordering(s, (a, b))
+        {
+            range = kept;
+        }
+        let (a, b) = range;
         match (old_mode == Mode::Choice, new_mode == Mode::Choice) {
             (false, false) if old_mode != new_mode => convert_non_choice(s, (a, b), outer, new_mode, &set)?,
             (false, false) => {}
@@ -2349,6 +2362,88 @@ fn clear_equation_answer_marks(s: &mut Session, a: usize, b: usize) {
             p.touch();
         }
     }
+}
+
+/// Whether every block of `a..=b` is a paragraph.
+fn all_paras(s: &Session, (a, b): (usize, usize)) -> bool {
+    (a..=b).all(|i| s.doc.body.get(i).is_some_and(|bl| bl.as_para().is_some()))
+}
+
+/// To ordering from an answer the teacher wrote: its paragraphs stay after the ordering's rows,
+/// hidden (text and marks, without their squares: they take no room in either copy), the
+/// result line and the result's mark left out (both come back with a calculation); the answer
+/// control opens on the rows' paragraph, put in front.
+fn keep_for_ordering(s: &mut Session, (a, mut b): (usize, usize), outer: usize, set: &Answer) -> Result<(), CmdError> {
+    strip_answer_ends(s, b, outer)?;
+    for i in ((a + 1)..=b).rev() {
+        if s.doc.body.get(i).and_then(|bl| bl.as_para()).is_some_and(|p| span(p, TAG_LINE).is_some()) {
+            s.doc.body.remove(i);
+            b = b.saturating_sub(1);
+        }
+    }
+    clear_equation_answer_marks(s, a, b);
+    let block = s.doc.body.get_mut(a).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
+    let Block::Para(first) = Arc::make_mut(block) else { return Err(CmdError::Failed("answer vanished".into())) };
+    let at = span_block(first, TAG_ANSWER).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
+    let mut answer = control_at_mut(first, at).map(|c| c.clone()).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
+    first.delete(at, at + OBJ.len_utf8()).map_err(|e| CmdError::Failed(e.to_string()))?;
+    write_answer(&mut answer, set);
+    if let Some(block) = s.doc.body.get_mut(b)
+        && let Block::Para(last) = Arc::make_mut(block)
+    {
+        append_ends(last, 1 + outer);
+    }
+    for i in a..=b {
+        if let Some(block) = s.doc.body.get_mut(i)
+            && let Block::Para(p) = Arc::make_mut(block)
+        {
+            p.props.graph = None;
+            for r in &mut p.runs {
+                r.props.hidden = Some(true);
+            }
+            p.mark.hidden = Some(true);
+            p.touch();
+        }
+    }
+    s.doc.body.insert(a, para_block(super::stem_items::ordering::answer_para(STYLE_ANSWER, answer, set.items.len(), 0)));
+    Ok(())
+}
+
+/// From ordering: the paragraphs kept under its rows ([`keep_for_ordering`]) shown again, the
+/// answer control back on the first and the rows' paragraph gone. The answer's new blocks, or
+/// `None` when nothing was kept (an ordering made as one): the answer is then made anew.
+fn restore_from_ordering(s: &mut Session, (a, b): (usize, usize)) -> Option<(usize, usize)> {
+    if b <= a || !all_paras(s, (a, b)) {
+        return None;
+    }
+    let rows = s.doc.body.get(a)?.as_para()?;
+    let at = span_block(rows, TAG_ANSWER)?;
+    if !super::stem_items::ordering::has_rows(s, (a, a)) {
+        return None;
+    }
+    let mut answer = match rows.object_at(at) {
+        Some(InlineObject::ControlStart { control }) => control.clone(),
+        _ => return None,
+    };
+    answer.showing_placeholder = false;
+    s.doc.body.remove(a);
+    let b = b - 1;
+    for i in a..=b {
+        if let Some(block) = s.doc.body.get_mut(i)
+            && let Block::Para(p) = Arc::make_mut(block)
+        {
+            for r in &mut p.runs {
+                r.props.hidden = None;
+            }
+            p.mark.hidden = None;
+            if i == a {
+                let props = p.props_of_char(0).clone();
+                let _ = p.insert_object(0, InlineObject::ControlStart { control: answer.clone() }, &props);
+            }
+            p.touch();
+        }
+    }
+    Some((a, b))
 }
 
 fn convert_non_choice(s: &mut Session, (a, mut b): (usize, usize), outer: usize, new_mode: Mode, set: &Answer) -> Result<(), CmdError> {

@@ -130,9 +130,14 @@ steps of a procedure) by writing each item's position in the box in front of it.
 - A question with no items shows one row (`…`); Exercise Check warns about one with fewer than
   two items.
 - `exercise.questionMode` converts to and from the other modes: from multiple choice the options
-  become the items, to multiple choice the items become the options (none ticked); the items
-  stay with the question's settings through other modes. Mode and items survive saving to
-  .docx (in the answer control's settings).
+  become the items, in the order the teacher wrote them (whatever order the active variant
+  shows), and to multiple choice the items become the options (none ticked); the items stay
+  with the question's settings through other modes. An answer the teacher wrote (a
+  calculation's working, an open answer's text, a drawing) is **kept**: it stays after the
+  rows, hidden and taking no room in either copy, and comes back as it was when the question
+  goes to open, calculation, drawing, worked example or inline completion again (a calculation
+  works out its result again). Converting to multiple choice or matching drops it, as it does
+  any written answer. Mode and items survive saving to .docx (in the answer control's settings).
 
 ## Next
 

@@ -137,9 +137,9 @@ fn row_control() -> ContentControl {
 }
 
 /// The answer paragraph of a new ordering question: `answer` opening, one row per item (filled
-/// in by [`update`]), the answer closing.
-pub(in crate::cmd::exercise) fn answer_para(style: &str, answer: ContentControl, items: usize) -> Paragraph {
-    let mut p = super::super::para(style, "", vec![answer], 1, None);
+/// in by [`update`]), then `ends` control ends (the answer's, when nothing follows the rows).
+pub(in crate::cmd::exercise) fn answer_para(style: &str, answer: ContentControl, items: usize, ends: usize) -> Paragraph {
+    let mut p = super::super::para(style, "", vec![answer], ends, None);
     let at = OBJ.len_utf8();
     insert_rows(&mut p, at, &vec![EMPTY_ROW.to_string(); items.max(1)]);
     p
@@ -466,6 +466,104 @@ mod tests {
         run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 0}));
         let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
         assert_eq!(st["questions"][0]["choices"], json!(ITEMS), "{st}");
+    }
+
+    /// The working of a calculation converted to ordering and back: kept, hidden and taking no
+    /// room while the question is an ordering, then the same equation and result again.
+    #[test]
+    fn converting_to_ordering_and_back_keeps_the_working() {
+        let mut s = Session::new(Document::new());
+        Arc::make_mut(&mut s.doc.styles).default_chr.lang = Some("it-IT".into());
+        run(&mut s, "exercise.insert", json!({"kind": "calc", "questions": [{"text": "Calcola", "points": 2}]}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        run(&mut s, "caret.set", json!({"pos": st["questions"][0]["workingPos"].clone()}));
+        run(&mut s, "calc.insert", json!({"text": "x = 2 + 3 ="}));
+        run(&mut s, "calc.recalculate", json!({}));
+        let before = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(before["questions"][0]["line"], "x = 5", "{before}");
+        // The working's equations: in the answer's paragraphs (not the results summary's).
+        let answer_style = Some(super::super::super::items::STYLE_ANSWER);
+        let equations = |s: &Session| {
+            s.doc
+                .body
+                .iter()
+                .filter_map(|b| b.as_para())
+                .filter(|p| p.props.style.as_deref() == answer_style)
+                .flat_map(|p| p.objects.iter())
+                .filter(|o| matches!(o, InlineObject::Equation { .. }))
+                .count()
+        };
+        assert_eq!(equations(&s), 1);
+
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        assert_eq!(st["questions"][0]["type"], "ordering", "{st}");
+        run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "items": ["a", "b", "c"]}));
+        assert_eq!(shown_rows(&s).len(), 3);
+        assert_eq!(equations(&s), 1, "the working is kept");
+        // Hidden in both copies, and taking no room on the page.
+        for solution in [true, false] {
+            run(&mut s, "exercise.show", json!({"solution": solution}));
+            let layout = s.layout();
+            for (i, b) in s.doc.body.iter().enumerate() {
+                let Some(p) = b.as_para() else { continue };
+                if p.props.style.as_deref() != answer_style || !p.objects.iter().any(|o| matches!(o, InlineObject::Equation { .. })) {
+                    continue;
+                }
+                assert!(p.runs.iter().all(|r| r.props.hidden == Some(true)), "hidden: {:?}", p.runs);
+                assert!(p.props.graph.is_none(), "no squares left");
+                let path = wordcraft_doc::Path(vec![u32::try_from(i).unwrap_or(0)]);
+                let height: f32 = layout
+                    .index
+                    .get(&(StoryRef::Body, path))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|&(pg, k)| match layout.pages.get(pg).and_then(|page| page.items.get(k)) {
+                        Some(wordcraft_layout::Placed::Lines { para, .. }) => Some(para.height),
+                        _ => None,
+                    })
+                    .sum();
+                assert!(height < 0.5, "the kept working takes {height} pt");
+            }
+        }
+        run(&mut s, "exercise.show", json!({"solution": true}));
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "calc"}));
+        assert_eq!(st["questions"][0]["type"], "calc", "{st}");
+        assert!(shown_rows(&s).is_empty(), "no rows left behind");
+        run(&mut s, "calc.recalculate", json!({}));
+        let after = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(after["questions"][0]["line"], "x = 5", "{after}");
+        assert_eq!(after["questions"][0]["result"], before["questions"][0]["result"], "{after}");
+        assert_ne!(after["questions"][0]["result"], Value::Null);
+        assert_eq!(after["questions"][0]["points"], 2.0);
+        assert_eq!(equations(&s), 1);
+        assert!(
+            s.doc
+                .body
+                .iter()
+                .filter_map(|b| b.as_para())
+                .filter(|p| p.props.style.as_deref() == answer_style)
+                .flat_map(|p| p.runs.iter())
+                .all(|r| r.props.hidden != Some(true)),
+            "nothing left hidden"
+        );
+        assert_eq!(super::super::super::scan(&s).exercises.len(), 1);
+
+        // An open answer's text likewise, through ordering to an open answer again.
+        let mut s = Session::new(Document::new());
+        run(&mut s, "exercise.insert", json!({"kind": "open", "questions": [{"text": "Spiega", "points": 1}]}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        let _ = st;
+        let answer = s
+            .doc
+            .body
+            .iter()
+            .position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some(super::super::super::items::STYLE_ANSWER)))
+            .unwrap();
+        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [answer], "off": OBJ.len_utf8()}}));
+        run(&mut s, "text.insert", json!({"text": "La risposta del docente"}));
+        run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "open"}));
+        assert!(s.doc.plain_text(StoryRef::Body).contains("La risposta del docente"), "{}", s.doc.plain_text(StoryRef::Body));
     }
 
     /// Items set through `exercise.questions` or Add Question: rows added and removed in place,
