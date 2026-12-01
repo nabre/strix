@@ -1288,6 +1288,48 @@ fn ctrl_wheel_zoom_keeps_the_place_under_the_pointer() {
     assert!(a.canvas.cols > cols, "the pages reflowed into rows on the way");
 }
 
+#[test]
+fn pointer_zoom_keeps_its_page_when_the_rows_reflow_twice() {
+    let ctx = egui::Context::default();
+    let mut a = app();
+    for page in 0..16 {
+        if page != 0 {
+            a.run("insert.pageBreak", json!({})).unwrap();
+        }
+        a.run("text.insert", json!({"text": format!("Page {}", page + 1)})).unwrap();
+    }
+    a.run("caret.docStart", json!({})).unwrap();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    let frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+        ctx.run_ui(egui::RawInput { events, screen_rect: Some(screen), ..Default::default() }, |ui| {
+            a.logic(ui.ctx());
+            a.ui(ui);
+        })
+        .drop_without_applying_deltas();
+    };
+    for _ in 0..3 {
+        frame(&mut a, Vec::new());
+    }
+    assert_eq!(a.canvas.cols, 1);
+    let page = 9;
+    let rect = a.canvas.page_rects[page];
+    let pointer = egui::pos2(rect.left() + rect.width() * 0.3, a.canvas.viewport.unwrap().center().y);
+    let dy = rect.center().y - pointer.y;
+    a.canvas.scroll_request = Some(a.canvas.scroll_offset + egui::vec2(0.0, dy));
+    frame(&mut a, vec![egui::Event::PointerMoved(pointer)]);
+    assert_eq!(canvas::nearest_page(&a.canvas.page_rects, pointer), Some(page));
+    let under = |a: &WordApp| (pointer.y - a.canvas.page_rects[page].top()) / a.canvas.scale;
+    let at = under(&a);
+    // The first change puts the page in the right column, away from the pointer. The second
+    // separates that page and its former neighbour into different rows.
+    for cols in [2, 3] {
+        frame(&mut a, vec![egui::Event::Zoom(0.65)]);
+        assert_eq!(a.canvas.cols, cols);
+        let drift = (under(&a) - at) * a.canvas.scale;
+        assert!(drift.abs() < 2.0, "at {cols} columns the original page moved vertically by {drift} pixels");
+    }
+}
+
 /// Issue #67: View › Zoom In from a fit mode zoomed *out*: Page Width showed 163% but Zoom In
 /// stepped from the stale manual 100% to 110%.
 #[test]

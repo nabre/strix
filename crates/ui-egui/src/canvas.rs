@@ -229,6 +229,7 @@ pub struct CanvasState {
     pub(crate) ink_ui: crate::ink::InkUi,
     /// Wheel/touchpad scrolling (smooth notches, touchpad momentum).
     pub(crate) wheel: crate::scroll::CanvasScroll,
+    zoom_anchor: Option<PointerZoomAnchor>,
     /// Middle-click scrolling (#1065).
     pub(crate) auto_scroll: crate::autoscroll::AutoScroll,
     /// The scroll offset and its maximum at the end of last frame.
@@ -476,6 +477,7 @@ impl Default for CanvasState {
             alt_code_echo: None,
             field_alt_code: Default::default(),
             wheel: Default::default(),
+            zoom_anchor: None,
             auto_scroll: Default::default(),
             scroll_offset: egui::Vec2::ZERO,
             scroll_max: egui::Vec2::ZERO,
@@ -557,6 +559,14 @@ fn update_viewport(app: &mut WordApp, ui: &Ui, full: Rect, now: f64) -> Option<P
     reflow_anchor
 }
 
+/// The point on a page chosen when a pointer zoom starts or its pointer moves.
+#[derive(Clone, Copy)]
+struct PointerZoomAnchor {
+    pointer: Pos2,
+    page: usize,
+    point: egui::Vec2,
+}
+
 struct CanvasView {
     area: Rect,
     hruler: Option<Rect>,
@@ -605,10 +615,18 @@ fn prepare_view(app: &mut WordApp, ui: &Ui, full: Rect, layout: &DocLayout) -> C
     let animate = app.animations_on();
     let opts = ui.ctx().options(|o| o.input_options);
     let zoom_delta = ui.input(|i| app.canvas.wheel.zoom(i, &opts, animate));
-    let mut zoom_anchor = None;
+    let previous_anchor = app.canvas.zoom_anchor.take();
     if (zoom_delta - 1.0).abs() > 1e-3 && ui.rect_contains_pointer(area) {
-        if !read_mode && let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
-            zoom_anchor = page_at(&app.canvas.page_rects, layout, app.canvas.scale, p).map(|at| (p, at));
+        if !read_mode && let Some(pointer) = ui.input(|i| i.pointer.latest_pos()) {
+            // Keep the original page point through the gesture. Re-reading the painted rects
+            // accumulates pixel rounding and can pick a different page after the columns reflow.
+            app.canvas.zoom_anchor = previous_anchor.filter(|anchor| anchor.pointer == pointer).or_else(|| {
+                page_at(&app.canvas.page_rects, layout, app.canvas.scale, pointer).map(|(page, x, y)| PointerZoomAnchor {
+                    pointer,
+                    page,
+                    point: vec2(x, y),
+                })
+            });
         }
         let pct =
             (app.canvas.scale / PX_PER_PT * zoom_delta * 100.0).clamp(if read_mode { 75.0 } else { 10.0 }, if read_mode { 150.0 } else { 500.0 });
@@ -635,12 +653,12 @@ fn prepare_view(app: &mut WordApp, ui: &Ui, full: Rect, layout: &DocLayout) -> C
     let rescaled = (geo.scale - app.canvas.scale).abs() > 1e-4;
     app.canvas.scale = geo.scale;
     sync_fit_zoom(app, geo.scale);
-    let anchored = if let Some((p, (page, x, y))) = zoom_anchor
-        && let (Some(pr), Some(lp), Some(vp)) = (geo.rects.get(page), layout.pages.get(page), app.canvas.viewport)
+    let anchored = if let Some(anchor) = app.canvas.zoom_anchor
+        && let (Some(pr), Some(lp), Some(vp)) = (geo.rects.get(anchor.page), layout.pages.get(anchor.page), app.canvas.viewport)
     {
         let s = page_screen_scale(*pr, lp, geo.scale);
         app.canvas.scroll_max = (geo.size - vp.size()).max(egui::Vec2::ZERO);
-        app.canvas.scroll_request = Some(pr.min.to_vec2() + vec2(x, y) * s - (p - vp.min));
+        app.canvas.scroll_request = Some(pr.min.to_vec2() + anchor.point * s - (anchor.pointer - vp.min));
         true
     } else {
         false
