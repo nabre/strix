@@ -1,6 +1,6 @@
 # Live calculations with units
 
-> **Status:** stages 1–5 done (worksheet with one `=`, symbolic linear/quadratic/`abs` solving and dimensional numeric fallback, Σ/∏, vectors, calculated tables with their own contextual tab, lab statistics and linear regression, number format, working units, checks, `°C`/`°F`, user functions, derivatives and integrals, the Equation tab's structures, Variables pane with unit converter); systems of equations next · **Last updated:** 2026-11-17 · **Change:** docs brought up to date (the Math tab's groups, Rounding under Number Display, the Total Row's places, the stages); before that, fixes from a review for bugs (a chosen decimal separator is kept with the document; the calculated-table commands are disabled where tables are never calculated); before that, the structures of the Equation tab read as calculations (bars, determinants, floor and ceiling, roots with a degree, logarithms with a base, limits, cases, reciprocal functions); before that, binomial coefficients written `(n¦k)`, the closed form of a binomial sum (`∑_(k=0)^n▒(n¦k)·x^k·a^(n−k) = (x + a)^n`) and improper integrals (`∫_(−∞)^∞ e^(−x²) dx`); before that, derivatives `f′(a)` and definite integrals `∫_a^b f(x) dx`; before that, unknown alone on the right solved, inverse trigonometric functions in every written form, exercise data shown as values; before that, Phase 2 math engine & Variables pane (`M4`–`M6`): full SI prefix table (`P`, `T`, `da`, `d`, `p`, `f`) and electromagnetism/photometry/chemistry/topography units; STEM functions (`cbrt`, `root`, `log2`, 2-arg `log`, `atan2`, hyperbolic, `sign`, `mod`), combinatorics (`gcd`/`mcd`, `lcm`/`mcm`, `fact`/`n!`, `binom`) and lab statistics (`median`, `var`, `varp`, `stdev`/`std`, `stdevp`, `slope`, `intercept`, `r2`) plus full Unicode superscripts; symbolic degree 1–2 polynomial solver with dimensional Δ check, domain constraints (`t > 0`) and `|u(x)| = c` branching, algebraic dimension inference in numeric fallback, and the **Variables** pane (`view.variablesPane`, Math › Calculation › Variables)
+> **Status:** stages 1–5 done (worksheet with one `=`, symbolic linear/quadratic/`abs` solving and dimensional numeric fallback, Σ/∏, vectors, calculated tables with their own contextual tab, lab statistics and linear regression, number format, working units, checks, `°C`/`°F`, user functions, derivatives and integrals, the Equation tab's structures, Variables pane with unit converter, systems of equations across regions) · **Last updated:** 2026-11-30 · **Change:** systems of equations across regions: equations with several unknowns wait until the equations that follow complete their system, then are solved together (see *Systems of equations*); before that, docs brought up to date (the Math tab's groups, Rounding under Number Display, the Total Row's places, the stages); before that, fixes from a review for bugs (a chosen decimal separator is kept with the document; the calculated-table commands are disabled where tables are never calculated); before that, the structures of the Equation tab read as calculations (bars, determinants, floor and ceiling, roots with a degree, logarithms with a base, limits, cases, reciprocal functions); before that, binomial coefficients written `(n¦k)`, the closed form of a binomial sum (`∑_(k=0)^n▒(n¦k)·x^k·a^(n−k) = (x + a)^n`) and improper integrals (`∫_(−∞)^∞ e^(−x²) dx`); before that, derivatives `f′(a)` and definite integrals `∫_a^b f(x) dx`; before that, unknown alone on the right solved, inverse trigonometric functions in every written form, exercise data shown as values; before that, Phase 2 math engine & Variables pane (`M4`–`M6`): full SI prefix table (`P`, `T`, `da`, `d`, `p`, `f`) and electromagnetism/photometry/chemistry/topography units; STEM functions (`cbrt`, `root`, `log2`, 2-arg `log`, `atan2`, hyperbolic, `sign`, `mod`), combinatorics (`gcd`/`mcd`, `lcm`/`mcm`, `fact`/`n!`, `binom`) and lab statistics (`median`, `var`, `varp`, `stdev`/`std`, `stdevp`, `slope`, `intercept`, `r2`) plus full Unicode superscripts; symbolic degree 1–2 polynomial solver with dimensional Δ check, domain constraints (`t > 0`) and `|u(x)| = c` branching, algebraic dimension inference in numeric fallback, and the **Variables** pane (`view.variablesPane`, Math › Calculation › Variables)
 
 Strix documents hold live engineering calculations, in the spirit of SMath Studio and Mathcad:
 you write parameters with units, Strix remembers them, and later equations reuse them, solve
@@ -40,7 +40,8 @@ document with them isn't saved to those.
 Every statement is written with `=`; Strix works out what it means from what is known so far.
 A name is **known** when an earlier item defined it; constants (`π`, `e`, `g`) and units (`m`,
 `kN`) are known too, except that a name **alone on one side** is unknown whenever it is not a
-parameter (`m = 3 kg` defines `m` although `m` is also the metre).
+parameter (`m = 3 kg` defines `m` although `m` is also the metre). An equation waiting for its
+system keeps the values its parameters had where it was written (see *Systems of equations*).
 
 | Written | Unknowns | Meaning | Shown |
 |---|---|---|---|
@@ -54,7 +55,8 @@ parameter (`m = 3 kg` defines `m` although `m` is also the metre).
 | `x³ + x = 10` | `x` | solve numerically (higher degree / transcendental) | `x³ + x = 10 ⇒ x = 2 (numerical solution)` |
 | `a + b = c` | none | **check**: both sides must agree | as typed, or an error |
 | `σ ≤ f_yd` | none | check a comparison (`≤ ≥ < > ≠`) | `σ ≤ f_yd ⇒ 5.4 MPa ≤ 355 MPa ✓` |
-| `E = mc²` | `E`, `mc` | more than one unknown: an ordinary equation | as typed (reported) |
+| `x + y = 10 m`, later `x − y = 2 m` | `x`, `y` | a **system**: the first waits, the second completes it and both are defined | `x − y = 2 m ⇒ x = 6 m; y = 4 m` |
+| `E = mc²` | `E`, `mc` | more than one unknown and nothing completes its system: an ordinary equation | as typed (reported) |
 
 - A number (or a vector) after `=` with every name before it known is a result to refresh:
   `M = 99 kN·m` becomes `M = 30.375 kN·m`. Units alone after `=` ask for a display unit.
@@ -110,6 +112,97 @@ parameter (`m = 3 kg` defines `m` although `m` is also the metre).
   another kind (an area is not amperes); with a formula of the unit's kind (`h·r = cm²`), data
   (`1 = kN`) or a parameter alone (`L = s`) before `=` it is still a unit to show the result in.
   Data written the other way round (`0.75 m = r`) simply define.
+
+### Systems of equations
+
+An equation with **several unknowns** (`x + y = 10 m`) is not an error: it **waits**
+(`crates/calc/src/system.rs`). The equations after it that share one of its unknowns, directly
+or through one another, make up its **system**; as soon as the system has as many equations as
+unknowns, they are solved together, every unknown is defined, and the values are written after
+the equation that completed it, in the number format and units of a single unknown:
+
+```
+x + y = 10 m
+x − y = 2 m ⇒ x = 6 m; y = 4 m
+z = x·y = 24 m²
+```
+
+- With Result Layout on lines each unknown has a line of its own under that equation
+  (`x = 6 m`, `y = 4 m`). Read back, the unit written for each value is kept
+  (`⇒ x = 600 cm; y = 4 m`) and a stale value is refreshed.
+- **What an equation reads is fixed where it is written.** A waiting equation keeps the values
+  of the parameters it reads (an element `r_1` keeps the value it read, whatever `r` or a later
+  `r_1 := …` become), and the user functions it
+  calls (opened into their bodies, arguments in place of parameters: a sum's own variable is
+  renamed, to a name its operand doesn't use, when an argument reads its name), as they were
+  there: with `d := 10`, `x + y = d`, `d := 20`, `x − y = 2` the system is solved
+  with `d = 10` (`x = 6; y = 4`). A name with no value there that is defined before the system
+  is complete is no longer an unknown: `a + b + c = 6`, `c = 3`, `a − b = 1` is a system of two
+  (`a = 2; b = 1`). A name is an unknown only of the equations that read it without a value.
+- **An equation of one unknown** that completes a waiting system (or brings it to more
+  equations than unknowns) belongs to it: `x + y = 10`, `2·x = 4` shows
+  `2·x = 4 ⇒ x = 2; y = 8`, and the system's errors are its errors too (`0·x + y = 1`,
+  `2·y = 4` contradict each other). One that doesn't complete it is solved alone, as ever
+  (`x + y + z = 6`, `x = 1` defines `x`; the system waits on for one more).
+- **An equation of names alone** (`x = y`, `a = b + c`) holds no datum (a number, a unit, a
+  parameter or a constant such as `π`): it is a relation
+  written out, left as typed (underdetermined) while no equation with a datum shares its
+  unknowns, but it waits for one: `x + y = 10` and `x = y`, in either order, give
+  `x = 5; y = 5`. Relations alone are never solved (`x = y`, `x = −y` stay as typed), and on a
+  full waiting list a relation gives its place to an equation with a datum.
+- **Dimensions**: each unknown's is deduced from all the equations together, the exponents of
+  the base dimensions solved as linear equations (the sides of an equation and the terms of a
+  sum have one dimension, a product adds exponents, a quotient subtracts them, a power
+  multiplies them, `sin`/`exp`/`ln` take plain numbers): `F + 2 kN/m·a = 10 kN`,
+  `F − 1 kN/m·a = 4 kN` gives `F = 6 kN; a = 2 m`, and `x·y = 12 m^5`, `x/y = 3 m; x > 0`
+  gives `x = 6 m³; y = 2 m²`. Where the equations leave a choice, the dimensions written in them
+  are tried in turn; every choice is checked by evaluating the equations.
+- **Linear** systems (each side affine in the unknowns, its coefficients read from the
+  expression, a sum with constant whole limits term by term (`∑_(i=1)^2▒x` is `2·x`), so a
+  large constant term never swallows them: `x + y = 1e20`, `x − y = 0` gives
+  `5·10^19` each) are solved by Gaussian elimination with partial pivoting, rows and columns
+  scaled first. Equations that contradict each other (`x + y = 1`, `x + y = 2`; also before the
+  system is complete, `x + y + z = 1`, `x + y + z = 2`) are an error on each of them ("the
+  equations in x, y contradict each other") and define nothing. Equations that are not
+  independent (`x + y = 1`, `2·x + 2·y = 2`) say so and keep waiting.
+- **More equations than unknowns** is an error on each equation of the system ("overdetermined:
+  3 equations for 2 unknowns…"), or "contradict each other" when they disagree: nothing is
+  defined. That is what follows two dependent equations and a third (`x + y = 1`,
+  `2·x + 2·y = 2`, `x − y = 0`): the extra equation is to be removed.
+- **Nonlinear** systems are solved by damped Newton steps (Levenberg–Marquardt) from a bounded
+  set of starting points (each unknown's working unit times 1, 10, 0.1…, in a few sign
+  patterns); the first solution that meets the conditions on the unknowns (`x > 0` before or
+  after `;`, as for one unknown) wins, and the result is marked numeric:
+  `x² + y² = 25`, `x − y = 1; x > 0` gives `x = 4; y = 3`. A solution where the equations do not
+  pin the unknowns down is passed over for the other starting points. To tell, the solution is
+  polished by undamped Newton steps; then each equation's derivatives (central differences),
+  weighed against how much it moves for a step of 1 % of each unknown, must have full rank,
+  entries within the error of their own estimate (two steps compared) counting as zero
+  (`x² + y² = 25` written twice, `x + y = 2.1` with `(x + y − 2.1)² = 0` fail), and the Newton
+  step still to take must be at rounding level, as at a regular root even close to singular
+  (`x + y + 10⁻⁵·(x² − 1) = 2.1` keeps `x = 1`), not about 10⁻⁸, as at a double root, where
+  Newton only halves the error each step. At the edge of an equation's domain, where it cannot
+  be evaluated on both sides of the solution, the equations are read from the side where they
+  are defined, each by the steps that move it by the same amount (so a slope infinite there
+  still compares): `sqrt(x − 1) + y = 1.1`, `x + y = 2.1; x < 1.5` keeps `x = 1; y = 1.1`,
+  while `x + y = 2.1` with `sqrt(x + y − 2.1) = 0` still says the same twice and defines
+  nothing. A slope that goes to zero there (the equation moves faster than the step grows) is
+  zero: `x + y = 2.1` with `sqrt(x − 1)·(x + y − 2.1) = 0` defines nothing either; when it is
+  the only kind found the system is
+  reported as not independent and defines nothing. `x + y = 2.1`,
+  `x + y + (x − 1)²·(x − 3) = 2.1` skips the double root `(1, 1.1)` for `x = 3; y = −0.9`.
+- While it waits, an equation reports "pending: 2 unknowns (x, y) and 1 equation so far…";
+  when the system is solved or fails, the worksheet gives the new outcome of the earlier
+  equations (`Worksheet::revisions`), and at the end those still waiting are underdetermined
+  (`Worksheet::finish`; `evaluate` applies both).
+- **Limits** (constants in `system.rs`): at most 8 equations and 8 unknowns per system (past
+  it, "a system of equations takes at most 8 equations and 8 unknowns", on every equation of
+  the system, an equation of one unknown that joins it included); 64 equations waiting in a worksheet (an equation that would have to wait past
+  it is left as written, a dependent system put back included; one that completes a waiting
+  system is still solved, and frees the places); 4096 nodes for an equation once its user functions are opened (past it "the
+  calculation takes too many steps", and the sheet goes on); 24 starting points and 60 Newton
+  iterations each; one `MAX_STEPS` budget of work for the whole solve. Non-finite
+  coefficients, poles and a singular matrix are errors, never a panic.
 
 ## Sums, products, ranges and vectors
 
@@ -851,11 +944,17 @@ none of them.
    arithmetic (a matrix is read only as a vector or inside a determinant).
 4. **Calculated tables.** *Done.*
 5. Solution steps (each isolation step, substitution, result; numeric solves marked) and the
-   result layout (inline or line by line). *Done.* Still to do: systems of equations across
-   regions (pending equations solved together). Plots are done ([plot.md](plot.md)).
+   result layout (inline or line by line), systems of equations across regions (pending
+   equations solved together). *Done.* Plots are done ([plot.md](plot.md)).
 
 ## Revision history
 
+- 2026-12-01: put right in the fifth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain a slope that goes to zero counts as zero, so an equation flat there (`sqrt(x − 1)·(x + y − 2.1) = 0` beside `x + y = 2.1`) pins nothing down and the family defines nothing.
+- 2026-11-30: put right in the fourth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain the rank is read from the side where the equations are defined, so a unique root there (`sqrt(x − 1) + y = 1.1`, `x + y = 2.1; x < 1.5`) is kept and a family (`x + y = 2.1`, `sqrt(x + y − 2.1) = 0`) still defines nothing.
+- 2026-11-30: put right in the third review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system already at the limit is too large with it (it was solved alone, and a function whose calls multiply exhausted the memory there); a solution at the edge of an equation's domain is not taken for pinned down; a constant (`π`) is a datum; an element read by its subscript keeps its value when a parameter of its name comes later; a sum's variable wins over a parameter of its name the equation captured; a sum's variable renamed for an argument takes a name the operand doesn't use, and a parameter spelled like an element is not renamed with it; a regular root close to singular is kept, judged on the error of the derivatives' estimate and the Newton step still to take; relations of names alone give their places on a full waiting list to equations with data.
+- 2026-11-30: put right in the second review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system reports a function whose calls multiply (it fell back to the single solve and its memory); an equation flat at the solution (`(x + y − 2.1)² = 0`) and a double root are told singular, and a double root no longer hides a regular one; a relation of names alone waits for an equation with a datum (`x = y` before `x + y = 10`); the errors of a system an equation of one unknown has joined are its own, and it joins a system it overdetermines; element reads (`r_1`) keep their vector, and a name an equation read with a value is never its unknown; sums with constant limits count as linear; a dependent system is not put back on a full waiting list; a function's arguments stay with their parameters under a sum's variable, which is renamed when an argument reads it.
+- 2026-11-30: put right in the review of pull request 144 (`crates/calc/src/system.rs`): a function whose calls multiply when opened is an error, not an exhausted memory; two equal nonlinear equations define nothing (they assigned one of infinitely many solutions); `x + y = 1e20`, `x − y = 0` is solved (the constant swallowed the coefficients, so it looked inconsistent); an equation of names alone (`x = y`) and one of one unknown (`2·x = 4`) complete a waiting system; a waiting equation keeps the values it was written with (a later `d := 20` changed it); dimensions settled by both equations together (`x·y = 12 m^5`, `x/y = 3 m`); `x + y + z = 1`, `x + y + z = 2` are inconsistent before the system is complete; more equations than unknowns is reported on each; a system too large is reported on all its equations; a full waiting list still lets a waiting system be completed.
+- 2026-11-30: systems of equations across regions (`crates/calc/src/system.rs`): an equation with several unknowns waits until the equations that follow complete its system, then they are solved together (linear by elimination, nonlinear by damped Newton within the conditions on the unknowns), the dimension of each unknown deduced from the equations; the values are written after the equation that completes it (`x − y = 2 m ⇒ x = 6 m; y = 4 m`, a line each with Result Layout on lines); inconsistent, dependent and oversized systems are reported on their equations without stopping the sheet. See *Systems of equations*.
 - 2026-11-25: the result of one calculation (Math › Number Display › Result, `calc.result`, `calc.resultInfo`): its unit chosen among those of its quantity and written after its `=`, its own decimal places, rounding step and direction, and back to the document's rounding.
 - 2026-11-25: after the review of the conversion fixes: a unit after `·` that makes a named quantity with the units before it (`5 kN·m`, `3 kW·h`, `4 A·h`, `2 N·s`) or is raised (`3 m·s^-1`) stays the unit whatever parameter shares its name (with `m` a mass, `kN·m` was kN times it); only one degree in a denominator is a degree's step (`p·V/(25 °C)` was divided by 25 K); the rounding step leaves data defined without a result shown alone (`α = 0.0002/K` became 0 with a step of 0.05); `F = m·g` with `m` undefined has two unknowns again (`m` was taken for the metre).
 - 2026-11-25: put right from a conversion report: a plain number asked for in `%`/`‰`/`°`/`gon` keeps it in `p =`, the results summary and inline values (it was 0.01 after `= %`); `1835000·10%` is 183500, no longer `1.835·10^7 %`; a parameter after a unit and `·` or a space is the parameter (`2 m·s` with `s = 3 m`), also in function bodies; `tan(α) = d/h` with `h` defined solves `d` (it showed the result "in days per hour"); a number in °C in a denominator is a step of one degree; `0.0002/K` and `0.0002 1/K` are per kelvin (the first was two unknowns, the second an error); inline values show temperatures in °C and shares in % as the worksheet does (they were 293.15 K and 0.01), `-> 1` a plain number; text inserted with spaces around `/` and `^` (`3 / 100`, `r ^ 2`) no longer builds empty fractions and powers, and `sqrt` is written `√` as the working writes it; inverse functions are written with their `a` (`atan`, `asin`), in the working too (it wrote `tan^(−1)`); names `V_A_pl` (read back as `(V_A)_pl`) and `Z_RT^S`; `calc.insertTable` takes `cells` and leaves the caret after the table; a plain `=` definition no longer copies the whole scope to check itself (4000 definitions took 4 s); an unknown alone on one side but read by the other (`cos(x) = x`) is solved and shown (it was taken for a definition and showed nothing); a rounding step as a format option (`calc.options` `step`, `stepMode`), the value defined rounded too; `calc.hide` hides a calculation from print while it still counts.

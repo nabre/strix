@@ -41,6 +41,7 @@ mod quantity;
 mod series;
 mod solve;
 mod structures;
+mod system;
 mod table;
 mod uncertainty;
 mod units;
@@ -49,6 +50,8 @@ mod worksheet;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_system;
 
 pub use error::CalcError;
 pub use eval::{Scope, Value, Vector};
