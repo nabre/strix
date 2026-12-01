@@ -4209,3 +4209,9 @@ structure	Values at the ends of the stretch and at M's extremes:	Valeurs aux ext
 	Remove the constraint (Del); the geometry stays where it is	Supprimer la contrainte (Suppr) ; la géométrie reste à sa place
 	A value takes a number or a parameter of the calculations (L, b/2)	La valeur accepte un nombre ou un paramètre des calculs (L, b/2)
 	Drive the value by a parameter of the calculations	Piloter la valeur par un paramètre des calculs
+	Geometry	Géométrie
+	Value	Valeur
+	Vertical	Verticale
+	Radius	Rayon
+	Move Up	Déplacer vers le haut
+	Move Down	Déplacer vers le bas

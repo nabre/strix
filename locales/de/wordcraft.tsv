@@ -4210,3 +4210,8 @@ structure	Values at the ends of the stretch and at M's extremes:	Werte an den En
 	Remove the constraint (Del); the geometry stays where it is	Die Bedingung entfernen (Entf); die Geometrie bleibt an ihrem Platz
 	A value takes a number or a parameter of the calculations (L, b/2)	Ein Wert nimmt eine Zahl oder einen Parameter der Berechnungen (L, b/2)
 	Drive the value by a parameter of the calculations	Den Wert über einen Parameter der Berechnungen steuern
+	Geometry	Geometrie
+	Value	Wert
+	Vertical	Vertikal
+	Angle	Winkel
+	Distance	Abstand

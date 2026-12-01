@@ -4289,3 +4289,7 @@ structure	Values at the ends of the stretch and at M's extremes:	Valori agli est
 	Remove the constraint (Del); the geometry stays where it is	Rimuovi il vincolo (Canc); la geometria resta dov'è
 	A value takes a number or a parameter of the calculations (L, b/2)	Il valore accetta un numero o un parametro dei calcoli (L, b/2)
 	Drive the value by a parameter of the calculations	Guida il valore con un parametro dei calcoli
+	Geometry	Geometria
+	Radius	Raggio
+	Move Up	Sposta su
+	Move Down	Sposta giù
