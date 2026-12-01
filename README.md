@@ -488,8 +488,8 @@ Done:
 3. **Ranges, vectors, matrices with units, Σ/∏**, derivatives, integrals and limits.
 4. **Calculated tables**, with their own tab.
 5. **Exercises**: locked structure, sandbox, repeated questions, results summary and a results
-   table per exercise, data and variants (generated and checked), the Exercise and Series tabs
-   and the panes beside the document.
+   table per exercise, checks against expected values, a summary by variant, data and variants
+   (generated and checked), the Exercise and Series tabs and the panes beside the document.
 6. **Question modes**: open, multiple choice, true/false, inline completion, calculation, CAD
    drawing and ordering questions mixed in one quiz. Edit the ordering items in Question Settings
    and produce the students' and corrected copies from one file.
@@ -507,8 +507,8 @@ Done:
     follows the structure, exercises on a structure.
 12. **Word round trip**: Strix objects stay live through `.docx` files saved by Word.
 
-Next: checks against expected values, a summary per variant in the document, and controls for
-exercise results in the interface (see [ROADMAP.md](ROADMAP.md)).
+Next: controls in the interface for the results table, the expected values and the summary by
+variant (see [ROADMAP.md](ROADMAP.md)).
 
 Progress log: [ROADMAP.md](ROADMAP.md). The document editor's plan is
 [WordCraft's roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md).

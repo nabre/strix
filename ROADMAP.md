@@ -2,7 +2,8 @@
 # Strix roadmap
 
 > **Last updated:** 2026-12-01 · **Change:** minor (systems of equations and matrices, CAD
-> constraints and driving dimensions, ordering questions and per-exercise results tables)
+> constraints and driving dimensions, ordering questions, per-exercise results tables, checks
+> against expected values and a summary by variant)
 
 Strix is a tool for teachers of mathematics, science and engineering: calculation exercises with
 units, open and multiple-choice questions, tests assembled from an archive of exercises, scores,
@@ -35,8 +36,8 @@ On top of them, a whole exercise on a structure (Structure Exercise) and the swi
 technical report and an exercise (To Exercise / To Report). Next there: the working written with
 the structure's parameters instead of their values.
 
-**Next** (to be confirmed by the owner): checks against expected values, a summary per variant
-in the document, and controls for exercise results in the interface
+**Next** (to be confirmed by the owner): controls for the results table, the expected values and
+the summary by variant in the interface; statement data recalled into the solution as values
 ([exercises](docs/exercise.md#next)).
 
 ## Progress log
@@ -44,6 +45,8 @@ in the document, and controls for exercise results in the interface
 Strix's history since the fork (2026-10-27). Earlier entries are WordCraft's: see its
 [roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md).
 
+- 2026-12-01: **A summary by variant in the document** ([docs/exercise.md](docs/exercise.md#summary-by-variant), `crates/engine/src/cmd/exercise/variant_summary.rs`, `crates/engine/src/cmd/exercise/pack.rs`, [#160](https://github.com/nabre/strix/pull/160)). `exercise.variantSummary` puts one table after the last exercise, before the results summary, with a row for each result of each exercise and a column for each variant (Fila A, Fila B…), the synopsis the assessment pack's Teacher Key ends with but kept up to date in the document; each row is what the exercise's results table shows in that variant, worked out in a copy in memory so the variants shown in the document don't change. It is hidden in the students' copy, kept in `.docx`, and each change is one Undo step. Tests.
+- 2026-12-01: **Checks against expected values** ([docs/exercise.md](docs/exercise.md#expected-values), `crates/engine/src/cmd/exercise/expected.rs`, `exercise/check.rs`, `exercise/results_table.rs`, [#158](https://github.com/nabre/strix/pull/158)). A calculation question keeps an expected quantity, the same for every variant or one per variant, with a relative (`1%`) or absolute (`0.1 cm^2`) tolerance; it is compared with the calculated quantity before display rounding and across units (`0.0015 m^2` matches `15 cm²`). The results table shows ✓ or ✗ for the active variant, the check before printing reports a mismatch in any variant with a jump to the question, and the setting is kept in `.docx` and `.xmath`. Tests.
 - 2026-12-01: **Constraints in the CAD editor** ([docs/cad.md](docs/cad.md), `crates/ui-egui/src/cad_editor/constraints.rs`, `crates/ui-egui/src/cad_editor.rs`, `crates/ui-egui/src/cad_panel.rs`, `crates/ui-egui/src/icons.rs`, [#152](https://github.com/nabre/strix/pull/152)). CAD Annotate › Constraints adds geometric constraints (Horizontal, Vertical, Coincident, Parallel, Perpendicular, Tangent, Equal, Fix) and driving dimensions (Distance, Radius, Angle) with the mouse, also as `ui.cadTool` names and at the command line; a driving value is a number, a number with its unit or a parameter of the calculations before the drawing. Each constraint shows a symbol beside its geometry (blue when met, red when not), never on the page or in the PDF; select a symbol to edit its driving value in Properties or delete it, and the status line names the conflicts. Tests.
 - 2026-12-01: **A results table per exercise** ([docs/exercise.md](docs/exercise.md#results-table), `crates/engine/src/cmd/exercise/results_table.rs`, `crates/engine/src/cmd/exercise.rs`, [#151](https://github.com/nabre/strix/pull/151)). `exercise.resultsTable` puts a read-only table after the exercise with the question, symbol, value and unit of each result (a quiz's right letters, true/false or hidden words in the value column), from the same figures as the results summary in the question's result format and the document's decimal sign; it follows the active variant and the data, is hidden with the solution (the students' copy), goes with its exercise and is kept in `.docx`. Tests.
 - 2026-12-01: **Ordering in Question Settings** ([docs/question-modes.md](docs/question-modes.md#ordering), `crates/ui-egui/src/exercise_quiz.rs`, [#155](https://github.com/nabre/strix/pull/155)). Ordering is a type to choose when adding a question or changing its type; its Items section adds, renames, moves and removes the items, written in the right order. Tests.
@@ -270,7 +273,7 @@ Strix's history since the fork (2026-10-27). Earlier entries are WordCraft's: se
 
 | Date | Change | Summary |
 |---|---|---|
-| 2026-12-01 | minor | Calc: systems of equations and matrices. CAD: geometric constraints and driving dimensions in the model, commands and editor. Teaching: ordering questions and Question Settings controls, results table per exercise. |
+| 2026-12-01 | minor | Calc: systems of equations and matrices. CAD: geometric constraints and driving dimensions in the model, commands and editor. Teaching: ordering questions and Question Settings controls, results table per exercise, checks against expected values, summary by variant. |
 | 2026-11-27 | minor | Exercise: a datum's unit per variant, within its physical quantity |
 | 2026-11-27 | patch | Exercise: the Question Settings pane reorganised (type under the text, points in a column, only each type's sections, aligned boxes, an explanation per type) |
 | 2026-11-26 | patch | Exercise: a question's result format written in brackets after it; a solved unknown shown in the question's unit when set afterwards |
