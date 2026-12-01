@@ -134,6 +134,7 @@ fn collect_synoptic_column(sess: &Session) -> Vec<(String, String)> {
                         })
                     }
                     Mode::Drawing => "[CAD]".to_string(),
+                    Mode::Ordering => super::stem_items::ordering::summary(&it.settings.items, &ex.data, e_idx, q_idx).unwrap_or_else(|| "—".into()),
                     Mode::Open | Mode::Worked | Mode::Cloze | Mode::Matching => {
                         let snippet = it
                             .answer

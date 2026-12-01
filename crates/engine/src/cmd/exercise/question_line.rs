@@ -277,7 +277,7 @@ mod tests {
     /// the question's under it; the question moves onto the line instead.
     #[test]
     fn every_kind_has_its_only_question_on_the_line() {
-        for kind in ["open", "drawing", "choice", "trueFalse", "cloze", "calc", "matching", "worked"] {
+        for kind in ["open", "drawing", "choice", "trueFalse", "cloze", "calc", "matching", "ordering", "worked"] {
             let mut s = italian();
             run(&mut s, "exercise.insert", json!({"kind": kind, "titleLine": "statement"}));
             let line = plain(&first(&s));

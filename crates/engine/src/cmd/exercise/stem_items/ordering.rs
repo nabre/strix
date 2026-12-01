@@ -1,0 +1,394 @@
+//! Ordering questions (*ordinamento*, docs/question-modes.md): items to put in order.
+//!
+//! The teacher writes the items in the right order (`Answer::items`); the answer part shows them
+//! in a deterministic per-exercise, question and variant order, one generated row each
+//! (`strix:orderingRow`, locked like a matching's rows) with a box in front: empty in the
+//! students' copy (`[   ]  A. item`), the item's right position in the corrected one
+//! (`[ 3 ]  A. item`). The results summary gives the rows' letters in the right order
+//! (`b) B, D, A, C`).
+use crate::Session;
+use crate::cmd::exercise::ExerciseData;
+use std::sync::Arc;
+use wordcraft_doc::control::{ContentControl, ControlLock};
+use wordcraft_doc::para::OBJ;
+use wordcraft_doc::props::CharProps;
+use wordcraft_doc::{Block, InlineObject, Paragraph};
+
+/// The tag of an ordering question's generated row.
+pub(in crate::cmd::exercise) const TAG_ORDER_ROW: &str = "strix:orderingRow";
+
+/// What a row shows while its question has no items yet.
+const EMPTY_ROW: &str = "…";
+
+/// The order the items are shown in for `data`'s active variant: `order[row]` is the item
+/// (0-based, in the right order) on that row. Never the right order with two items or more,
+/// so the students' copy gives nothing away.
+pub(in crate::cmd::exercise) fn order(data: &ExerciseData, ex: usize, question: usize, count: usize) -> Vec<usize> {
+    let name = data.variants.get(data.active).map_or("A", String::as_str);
+    super::super::items_ext::choice_permutation(ex, question, name, data.active.saturating_add(1), "A", count, true)
+}
+
+/// The letter of row `k`: A, B, C…
+fn letter(k: usize) -> char {
+    u32::try_from(k).ok().and_then(|k| char::from_u32(u32::from(b'A').saturating_add(k))).unwrap_or('?')
+}
+
+/// The rows' texts: each item in the shown order behind its box, empty or holding its right
+/// position. One row reading `…` while there are no items.
+pub(in crate::cmd::exercise) fn row_texts(items: &[String], order: &[usize], teacher: bool) -> Vec<String> {
+    if items.is_empty() {
+        return vec![EMPTY_ROW.to_string()];
+    }
+    order
+        .iter()
+        .enumerate()
+        .map(|(row, &item)| {
+            let text = items.get(item).map_or("", String::as_str);
+            let boxed = if teacher { format!("{:^3}", item.saturating_add(1)) } else { "   ".to_string() };
+            format!("[{boxed}]  {}. {text}", letter(row))
+        })
+        .collect()
+}
+
+/// The results summary's answer: the rows' letters in the right order (`B, D, A, C`); `None`
+/// with no items.
+pub(in crate::cmd::exercise) fn summary(items: &[String], data: &ExerciseData, ex: usize, question: usize) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let order = order(data, ex, question, items.len());
+    let letters: Vec<String> = (0..items.len()).map(|item| order.iter().position(|&i| i == item).map_or('?', letter).to_string()).collect();
+    Some(letters.join(", "))
+}
+
+/// A generated row: locked content, inline.
+fn row_control() -> ContentControl {
+    let mut c = super::super::control(TAG_ORDER_ROW, "Ordering", ControlLock::SdtContentLocked);
+    c.block = false;
+    c
+}
+
+/// The answer paragraph of a new ordering question: `answer` opening, one row per item (filled
+/// in by [`update`]), the answer closing.
+pub(in crate::cmd::exercise) fn answer_para(style: &str, answer: ContentControl, items: usize) -> Paragraph {
+    let mut p = super::super::para(style, "", vec![answer], 1, None);
+    let at = OBJ.len_utf8();
+    insert_rows(&mut p, at, &vec![EMPTY_ROW.to_string(); items.max(1)]);
+    p
+}
+
+/// Inserts one row per text at `at`; every row but the last ends with a line break inside it,
+/// so nothing between the rows can be edited.
+fn insert_rows(p: &mut Paragraph, mut at: usize, texts: &[String]) {
+    let props = CharProps::default();
+    let n = texts.len();
+    for (k, text) in texts.iter().enumerate() {
+        if p.insert_object(at, InlineObject::ControlStart { control: Box::new(row_control()) }, &props).is_err() {
+            return;
+        }
+        at = at.saturating_add(OBJ.len_utf8());
+        let content = if k + 1 < n { format!("{text}\n") } else { text.clone() };
+        at = at.saturating_add(p.insert_text(at, &content, &props).unwrap_or(0));
+        if p.insert_object(at, InlineObject::ControlEnd, &props).is_err() {
+            return;
+        }
+        at = at.saturating_add(OBJ.len_utf8());
+    }
+}
+
+/// The start and end markers of every row of `p`, in order.
+fn rows(p: &Paragraph) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut open: Option<(usize, usize)> = None;
+    for (at, o) in p.objects_with_offsets() {
+        match (o, &mut open) {
+            (InlineObject::ControlStart { control }, None) if control.tag == TAG_ORDER_ROW => open = Some((at, 0)),
+            (InlineObject::ControlStart { .. }, Some((_, depth))) => *depth = depth.saturating_add(1),
+            (InlineObject::ControlEnd, Some((start, 0))) => {
+                out.push((*start, at));
+                open = None;
+            }
+            (InlineObject::ControlEnd, Some((_, depth))) => *depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether any block of `a..=b` holds an ordering row.
+pub(in crate::cmd::exercise) fn has_rows(s: &Session, (a, b): (usize, usize)) -> bool {
+    (a..=b).any(|i| s.doc.body.get(i).and_then(|bl| bl.as_para()).is_some_and(|p| !rows(p).is_empty()))
+}
+
+/// Brings the rows of the answer `a..=b` in line with `items` in the shown order for `data`'s
+/// active variant: one row per item, the boxes empty or (`teacher`) holding the right
+/// positions. Rows are added or removed in their paragraph, so no block moves. Whether
+/// anything changed.
+pub(in crate::cmd::exercise) fn update(
+    s: &mut Session,
+    (a, b): (usize, usize),
+    items: &[String],
+    data: &ExerciseData,
+    (ex, question): (usize, usize),
+    teacher: bool,
+) -> bool {
+    let order = order(data, ex, question, items.len());
+    let texts = row_texts(items, &order, teacher);
+    let n = texts.len();
+    // The paragraph holding the rows, else the answer's first.
+    let at = (a..=b).find(|&i| s.doc.body.get(i).and_then(|bl| bl.as_para()).is_some_and(|p| !rows(p).is_empty())).unwrap_or(a);
+    let Some(block) = s.doc.body.get_mut(at) else { return false };
+    let Block::Para(p) = &**block else { return false };
+    let found = rows(p);
+    let same = found.len() == n
+        && found.iter().zip(&texts).enumerate().all(|(k, ((from, to), text))| {
+            let want = if k + 1 < n { format!("{text}\n") } else { text.clone() };
+            p.text.get(from.saturating_add(OBJ.len_utf8())..*to) == Some(want.as_str())
+        });
+    if same {
+        return false;
+    }
+    let Block::Para(p) = Arc::make_mut(block) else { return false };
+    let start = match (found.first(), found.last()) {
+        (Some(&(from, _)), Some(&(_, to))) => {
+            if p.delete(from, to.saturating_add(OBJ.len_utf8())).is_err() {
+                return false;
+            }
+            from
+        }
+        // No rows (a file that lost them): after the answer's start, where a new one has them.
+        _ => match p
+            .objects_with_offsets()
+            .find(|(_, o)| matches!(o, InlineObject::ControlStart { control } if control.tag == super::super::items::TAG_ANSWER))
+        {
+            Some((off, _)) => off.saturating_add(OBJ.len_utf8()),
+            None => 0,
+        },
+    };
+    insert_rows(p, start, &texts);
+    p.touch();
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use wordcraft_doc::{Document, StoryRef};
+
+    fn run(s: &mut Session, id: &str, v: Value) -> Value {
+        s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    const ITEMS: [&str; 4] = ["Prima", "Seconda", "Terza", "Quarta"];
+
+    fn quiz() -> Session {
+        let mut s = Session::new(Document::new());
+        Arc::make_mut(&mut s.doc.styles).default_chr.lang = Some("it-IT".into());
+        run(
+            &mut s,
+            "exercise.insert",
+            json!({"kind": "open", "questions": [
+                {"text": "Spiega", "points": 1},
+                {"text": "Metti in ordine", "type": "ordering", "points": 2, "items": ITEMS},
+            ]}),
+        );
+        s
+    }
+
+    /// The rows' texts, in the document's order.
+    fn shown_rows(s: &Session) -> Vec<String> {
+        s.doc
+            .control_ranges(StoryRef::Body)
+            .iter()
+            .filter(|r| r.control.tag == TAG_ORDER_ROW)
+            .map(|r| s.doc.control_text(r).trim_end_matches('\n').to_string())
+            .collect()
+    }
+
+    /// The item each row shows, by its text.
+    fn shown_order(s: &Session) -> Vec<usize> {
+        shown_rows(s).iter().filter_map(|r| ITEMS.iter().position(|i| r.ends_with(&format!(". {i}")))).collect()
+    }
+
+    fn data(names: &[&str], active: usize) -> ExerciseData {
+        ExerciseData { variants: names.iter().map(|n| n.to_string()).collect(), active, ..ExerciseData::default() }
+    }
+
+    /// Criterion 1: hidden, the items are shuffled behind empty boxes; shown, the boxes hold
+    /// the right positions.
+    #[test]
+    fn the_students_copy_shuffles_and_the_corrected_copy_numbers() {
+        let mut s = quiz();
+        run(&mut s, "exercise.show", json!({"solution": false}));
+        let rows = shown_rows(&s);
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert!(rows.iter().all(|r| r.starts_with("[   ]  ")), "{rows:?}");
+        let order = shown_order(&s);
+        assert_eq!(order.len(), 4, "{rows:?}");
+        assert_ne!(order, [0, 1, 2, 3], "{rows:?}");
+        let letters: Vec<String> = rows.iter().map(|r| r.chars().nth(7).unwrap_or('?').to_string()).collect();
+        assert_eq!(letters, ["A", "B", "C", "D"]);
+        run(&mut s, "exercise.show", json!({"solution": true}));
+        let rows = shown_rows(&s);
+        assert_eq!(shown_order(&s), order, "the same order in both copies");
+        for (row, item) in rows.iter().zip(&order) {
+            assert!(row.starts_with(&format!("[{:^3}]  ", item + 1)), "{rows:?}");
+        }
+        // The rows are locked and the question reports its items in the right order.
+        let ranges = s.doc.control_ranges(StoryRef::Body);
+        assert!(ranges.iter().filter(|r| r.control.tag == TAG_ORDER_ROW).all(|r| r.control.lock == ControlLock::SdtContentLocked));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][1]["type"], "ordering");
+        assert_eq!(st["questions"][1]["items"], json!(ITEMS));
+        assert_eq!(st["questions"][1]["points"], 2.0);
+    }
+
+    /// Criterion 2: the order is deterministic per exercise, question and variant, and never the
+    /// right one with two items or more.
+    #[test]
+    fn the_order_is_deterministic_and_never_the_right_one() {
+        let a = data(&["A", "B"], 0);
+        let b = data(&["A", "B"], 1);
+        assert_eq!(order(&a, 0, 1, 4), order(&a, 0, 1, 4), "repeating keeps it");
+        assert_ne!(order(&a, 0, 1, 4), order(&b, 0, 1, 4), "another variant changes it");
+        for n in 2..=8 {
+            for v in 0..6 {
+                for q in 0..5 {
+                    let d = data(&["A", "B", "C", "D", "E", "F"], v);
+                    let o = order(&d, 0, q, n);
+                    assert!(!o.iter().copied().eq(0..n), "{n} items, variant {v}, question {q}: {o:?}");
+                    let mut sorted = o.clone();
+                    sorted.sort_unstable();
+                    assert!(sorted.into_iter().eq(0..n), "a permutation: {o:?}");
+                }
+            }
+        }
+        assert_eq!(order(&a, 0, 0, 1), [0]);
+        assert!(order(&a, 0, 0, 0).is_empty());
+        // In the document: changing variant reorders the rows; back, the order is the same.
+        let mut s = quiz();
+        run(
+            &mut s,
+            "exercise.setData",
+            json!({"data": {"items": [{"symbol": "L", "unit": "m", "values": ["1", "2"]}], "variants": ["A", "B"], "active": 0}}),
+        );
+        let first = shown_order(&s);
+        run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 1}));
+        let second = shown_order(&s);
+        assert_eq!(second.len(), 4);
+        assert_ne!(first, second, "variant B shows another order");
+        run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 0}));
+        assert_eq!(shown_order(&s), first, "variant A's order again");
+    }
+
+    /// Criterion 3: the results summary gives the rows' letters in the right order.
+    #[test]
+    fn the_summary_lists_the_letters_in_the_right_order() {
+        let mut s = quiz();
+        let rows = shown_rows(&s);
+        let expected: Vec<String> = (0..4)
+            .map(|item| rows.iter().find(|r| r.ends_with(&format!(". {}", ITEMS[item]))).and_then(|r| r.chars().nth(7)).unwrap_or('?').to_string())
+            .collect();
+        let line = format!("b) {}", expected.join(", "));
+        let body = s.doc.plain_text(StoryRef::Body);
+        assert!(body.contains(&line), "{line:?} in {body}");
+        assert_eq!(summary(&[], &data(&[], 0), 0, 0), None);
+        // The same line, with the corrected copy hidden or not.
+        run(&mut s, "exercise.show", json!({"solution": false}));
+        assert!(s.doc.plain_text(StoryRef::Body).contains(&line));
+    }
+
+    /// Criterion 4: saved in .docx and opened again, the question keeps its mode and items.
+    #[test]
+    fn the_mode_and_items_survive_a_docx_round_trip() {
+        let s = quiz();
+        let before = shown_rows(&s);
+        let bytes = crate::io::save_bytes("ordering.docx", &s.doc).unwrap();
+        let mut back = Session::new(crate::io::open_bytes("ordering.docx", &bytes).unwrap());
+        let st = run(&mut back, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][1]["type"], "ordering", "{st}");
+        assert_eq!(st["questions"][1]["items"], json!(ITEMS), "{st}");
+        run(&mut back, "exercise.show", json!({"solution": true}));
+        assert_eq!(shown_rows(&back), before);
+    }
+
+    /// Criterion 5: from multiple choice to ordering and back keeps the text, points and items.
+    #[test]
+    fn converting_from_choice_and_back_keeps_text_points_and_items() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "exercise.insert", json!({"kind": "choice", "questions": [{"text": "Le fasi", "points": 3, "choices": ITEMS, "correct": "B"}]}));
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        let q = &st["questions"][0];
+        assert_eq!(q["type"], "ordering", "{st}");
+        assert_eq!(q["items"], json!(ITEMS), "{st}");
+        assert_eq!(q["points"], 3.0);
+        assert_eq!(shown_rows(&s).len(), 4);
+        assert!(s.doc.plain_text(StoryRef::Body).contains("Le fasi"));
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "choice"}));
+        let q = &st["questions"][0];
+        assert_eq!(q["type"], "choice", "{st}");
+        assert_eq!(q["choices"], json!(ITEMS), "{st}");
+        assert_eq!(q["points"], 3.0);
+        assert!(shown_rows(&s).is_empty(), "no rows left behind");
+        assert!(s.doc.plain_text(StoryRef::Body).contains("Le fasi"));
+        // To an open answer and back: the items are kept with the question's settings.
+        run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "open"}));
+        assert!(shown_rows(&s).is_empty());
+        assert_eq!(st["questions"][0]["points"], 3.0);
+        let st = run(&mut s, "exercise.questionMode", json!({"exercise": 1, "question": 1, "type": "ordering"}));
+        assert_eq!(st["questions"][0]["items"], json!(ITEMS), "{st}");
+        assert_eq!(super::super::super::scan(&s).exercises.len(), 1);
+    }
+
+    /// Items set through `exercise.questions` or Add Question: rows added and removed in place,
+    /// clipped as options are, at most 26.
+    #[test]
+    fn items_can_be_set_and_added() {
+        let mut s = quiz();
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 2, "items": ["Uno", " Due\n", "", "Tre"]}));
+        assert_eq!(st["questions"][1]["items"], json!(["Uno", "Due", "Tre"]), "{st}");
+        assert_eq!(shown_rows(&s).len(), 3);
+        let many: Vec<String> = (0..40).map(|k| format!("voce {k}")).collect();
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 2, "items": many}));
+        assert_eq!(st["questions"][1]["items"].as_array().map(Vec::len), Some(26));
+        assert_eq!(shown_rows(&s).len(), 26);
+        run(&mut s, "exercise.addQuestion", json!({"text": "Ancora", "type": "ordering"}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][2]["items"], json!([]), "{st}");
+        assert_eq!(st["questions"][2]["type"], "ordering", "{st}");
+        assert_eq!(shown_rows(&s).len(), 27, "an empty ordering question has one row");
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 3, "items": ["x", "y"]}));
+        assert_eq!(st["questions"][2]["items"], json!(["x", "y"]));
+        // A kind of exercise of its own.
+        let mut s = Session::new(Document::new());
+        run(&mut s, "exercise.insert", json!({"kind": "ordering", "questions": [{"text": "Ordina", "items": ["a", "b"]}]}));
+        let st = run(&mut s, "exercise.questions", json!({"exercise": 1}));
+        assert_eq!(st["questions"][0]["type"], "ordering", "{st}");
+        assert_eq!(shown_rows(&s).len(), 2);
+    }
+
+    /// Criterion 6: the pre-print check and the assessment pack take the new mode.
+    #[test]
+    fn check_and_pack_take_the_new_mode() {
+        let mut s = quiz();
+        let report = run(&mut s, "exercise.check", json!({}));
+        let issues = report["issues"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !issues.iter().any(|i| i["code"] == "missing_question_solution" && i["message"].as_str().is_some_and(|m| m.contains("question 2"))),
+            "{report}"
+        );
+        run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 2, "items": []}));
+        let report = run(&mut s, "exercise.check", json!({}));
+        let issues = report["issues"].as_array().cloned().unwrap_or_default();
+        assert!(
+            issues.iter().any(|i| i["code"] == "missing_question_solution" && i["message"].as_str().is_some_and(|m| m.contains("question 2"))),
+            "{report}"
+        );
+        let mut s = quiz();
+        let pack = run(&mut s, "file.exportPack", json!({"returnBytes": true, "includeDsa": false, "includeTeacher": true}));
+        assert_eq!(pack["exported"], true, "{pack}");
+        assert_eq!(pack["files"].as_array().map(Vec::len), Some(2), "{pack}");
+    }
+}
