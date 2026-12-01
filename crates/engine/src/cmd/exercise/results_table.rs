@@ -31,6 +31,7 @@ use wordcraft_doc::props::{Align, CharProps};
 use wordcraft_doc::table::{Cell, Row as TableRow, Table};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
+use super::expected;
 use super::items::{self, Mode};
 use super::{Layout, Part, STYLE_HEADING, TAG_EXERCISE, control, exercise_at_caret, exercise_words, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
@@ -50,11 +51,20 @@ pub(super) struct Row {
     pub symbol: String,
     pub value: String,
     pub unit: String,
+    pub expected: Option<String>,
+    pub matches: Option<bool>,
 }
 
 impl Row {
     fn json(&self) -> Value {
-        json!({"question": self.question, "symbol": self.symbol, "value": self.value, "unit": self.unit})
+        let mut row = json!({"question": self.question, "symbol": self.symbol, "value": self.value, "unit": self.unit});
+        if let Some(expected) = &self.expected {
+            row["expected"] = json!(expected);
+        }
+        if let Some(matches) = self.matches {
+            row["matches"] = json!(matches);
+        }
+        row
     }
 }
 
@@ -212,7 +222,7 @@ fn calc_row(label: &str, found: &str) -> Row {
     };
     // As the exercise's data read a value: a reciprocal unit keeps its own 1 (`2 1/cm³`).
     let (number, unit) = super::data_line::split_value_unit(value);
-    Row { question, symbol: clip(symbol), value: clip(&number), unit: clip(&unit) }
+    Row { question, symbol: clip(symbol), value: clip(&number), unit: clip(&unit), ..Row::default() }
 }
 
 /// The words hidden in the blocks `a..=b` (a text to complete), in order.
@@ -241,6 +251,11 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
     if ex.kind.quiz() {
         let w = exercise_words(s, layout, e);
         let its = items::items(s, layout, e);
+        let variant = expected::variant_name(ex, ex.data.active);
+        let eval = its
+            .iter()
+            .any(|it| it.settings.expected.as_ref().and_then(|expected| expected.value_for(variant)).is_some())
+            .then(|| crate::cmd::calc::eval_exercise_variant(s, e, &ex.data.statements()));
         // A lone question has no letter (as the summary writes it).
         let lone = its.len() == 1;
         for (k, it) in its.iter().enumerate() {
@@ -252,7 +267,23 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
                         out.push(Row { question: label, value: clip(&right.join(", ")), ..Row::default() });
                     }
                 }
-                Mode::Calc => out.extend(found(k).iter().map(|f| calc_row(&label, f))),
+                Mode::Calc => {
+                    let expected = it.settings.expected.as_ref().and_then(|expected| {
+                        let value = expected.value_for(variant)?;
+                        Some((value, expected.comparison(value).ok()))
+                    });
+                    let question = u32::try_from(k + 1).unwrap_or(u32::MAX);
+                    let results = eval.as_ref().and_then(|eval| eval.answers.get(&question));
+                    out.extend(found(k).iter().enumerate().map(|(i, text)| {
+                        let mut row = calc_row(&label, text);
+                        if let Some((value, comparison)) = expected {
+                            let actual = results.and_then(|results| results.get(i)).and_then(|(_, quantity)| *quantity);
+                            row.expected = Some(value.to_string());
+                            row.matches = Some(comparison.is_some_and(|comparison| comparison.matches(actual)));
+                        }
+                        row
+                    }));
+                }
                 Mode::Cloze => {
                     let words = hidden_words(s, (it.question, it.answer.map_or(it.question, |(_, b)| b)));
                     if !words.is_empty() {
@@ -316,12 +347,23 @@ fn cell(text: &str, align: Align, bold: bool, math: bool, width: f32) -> Cell {
 /// headed in the words `w`.
 fn build(rows: &[Row], omitted: usize, w: &super::words::Words, width: f32) -> Table {
     let width = if width.is_finite() { width.clamp(72.0, 2000.0) } else { 450.0 };
-    let grid: Vec<f32> = [0.16, 0.22, 0.36, 0.26].iter().map(|f| width * f).collect();
+    let checked = rows.iter().any(|r| r.matches.is_some());
+    let fractions: &[f32] = if checked { &[0.16, 0.20, 0.29, 0.21, 0.14] } else { &[0.16, 0.22, 0.36, 0.26] };
+    let grid: Vec<f32> = fractions.iter().map(|f| width * f).collect();
     let col = |k: usize| grid.get(k).copied().unwrap_or(72.0);
     let mut t = Table::new(1, grid.len(), width);
     let heads = headings(w);
     let mut header =
         TableRow { cells: heads.iter().enumerate().map(|(k, h)| cell(h, Align::Center, true, false, col(k))).collect(), ..TableRow::default() };
+    if checked {
+        let heading = match w.exercise {
+            "Esercizio" => "Verifica",
+            "Exercice" => "Contrôle",
+            "Aufgabe" => "Prüfung",
+            _ => "Check",
+        };
+        header.cells.push(cell(heading, Align::Center, true, false, col(4)));
+    }
     header.props.header = true;
     let mut out = vec![header];
     for r in rows {
@@ -345,6 +387,16 @@ fn build(rows: &[Row], omitted: usize, w: &super::words::Words, width: f32) -> T
             ],
             ..TableRow::default()
         });
+    }
+    if checked {
+        for (i, row) in out.iter_mut().skip(1).enumerate() {
+            let mark = match rows.get(i).and_then(|r| r.matches) {
+                Some(true) => "✓",
+                Some(false) => "✗",
+                None => "",
+            };
+            row.cells.push(cell(mark, Align::Center, false, false, col(4)));
+        }
     }
     t.grid = grid;
     t.rows = out;
