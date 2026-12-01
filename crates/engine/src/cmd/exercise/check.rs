@@ -206,6 +206,8 @@ fn check_missing_solutions(s: &Session, layout: &Layout, e_idx: usize, ex: &Exer
             let Some((a, b)) = it.answer else { continue };
             let missing = match it.settings.mode {
                 Mode::Choice | Mode::Worked | Mode::Cloze | Mode::Matching => false,
+                // Nothing to put in order yet.
+                Mode::Ordering => it.settings.items.len() < 2,
                 Mode::Calc => !(a..=b).any(|i| {
                     s.doc
                         .body

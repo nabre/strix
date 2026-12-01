@@ -111,7 +111,7 @@ impl Kind {
             // A quiz of calculations or drawings is an open-answer quiz whose questions start in
             // that mode (each question keeps its own).
             // `tableFill`: the table to complete of before, now an open answer.
-            "open" | "calc" | "drawing" | "worked" | "cloze" | "matching" | "tableFill" => Kind::Open,
+            "open" | "calc" | "drawing" | "worked" | "cloze" | "matching" | "ordering" | "tableFill" => Kind::Open,
             "choice" | "trueFalse" => Kind::Choice,
             _ => return None,
         })
@@ -159,6 +159,8 @@ pub(crate) enum Mode {
     Worked,
     Cloze,
     Matching,
+    /// Items put in order: shuffled in the students' copy, numbered in the corrected one.
+    Ordering,
 }
 
 impl Mode {
@@ -171,6 +173,7 @@ impl Mode {
             Mode::Worked => "worked",
             Mode::Cloze => "cloze",
             Mode::Matching => "matching",
+            Mode::Ordering => "ordering",
         }
     }
 
@@ -183,6 +186,7 @@ impl Mode {
             "worked" => Mode::Worked,
             "cloze" => Mode::Cloze,
             "matching" => Mode::Matching,
+            "ordering" => Mode::Ordering,
             // The table to complete of before reads as an open answer.
             "tableFill" => Mode::Open,
             _ => return None,
@@ -211,6 +215,10 @@ pub(crate) struct Answer {
     pub mode: Mode,
     /// Canonical pairs of a matching question; right-hand order is derived per variant.
     pub pairs: Vec<(String, String)>,
+    /// The items of an ordering question in the right order; the order shown is derived per
+    /// variant (stem_items/ordering.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
     /// The question's maximum points.
     pub points: Option<f64>,
     /// Optional acceptable tolerance on a `calc` question (`"2%"`, `"0.1 cm"`).
@@ -238,6 +246,7 @@ impl Default for Answer {
             shuffle_choices: false,
             mode: Mode::Open,
             pairs: Vec::new(),
+            items: Vec::new(),
             points: None,
             tolerance: None,
             height: DEFAULT_HEIGHT_CM,
@@ -268,6 +277,7 @@ impl Answer {
             shuffle_choices: mode == Mode::Choice && !true_false && self.shuffle_choices,
             mode,
             pairs: self.pairs.into_iter().take(MAX_CHOICES).collect(),
+            items: clip_items(self.items.iter().map(String::as_str)),
             points: self.points.filter(|_| mode != Mode::Worked).filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)),
             tolerance: (mode == Mode::Calc).then(|| super::items_ext::sanitize_tolerance(self.tolerance.as_deref())).flatten(),
             height: fin(self.height, d.height).clamp(MIN_HEIGHT_CM, MAX_HEIGHT_CM),
@@ -684,6 +694,10 @@ fn question_blocks(
         }
     }
     let mut out = vec![q];
+    if set.mode == Mode::Ordering {
+        out.push(super::stem_items::ordering::answer_para(STYLE_ANSWER, answer, set.items.len(), 1));
+        return out;
+    }
     if set.mode == Mode::Matching {
         let count = 1;
         for row in 0..count {
@@ -808,6 +822,12 @@ fn new_question(s: &Session, v: &Value, mode: Mode, true_false: bool) -> NewQues
     NewQuestion { text, set: set.sanitized(), choices, drawing }
 }
 
+/// An ordering question's items as stored: clipped as options are, empty ones left out, at
+/// most `MAX_CHOICES`.
+fn clip_items<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
+    items.map(clip_text).filter(|t| !t.is_empty()).take(MAX_CHOICES).collect()
+}
+
 /// A question's text as stored: no control or object characters, at most `MAX_TEXT` characters.
 fn clip_text(t: &str) -> String {
     t.chars().filter(|&c| !c.is_control() && c != OBJ).take(super::MAX_TEXT).collect::<String>().trim().to_string()
@@ -856,6 +876,9 @@ fn apply_settings(set: &mut Answer, v: &Value) {
         set.pairs =
             pairs.iter().take(MAX_CHOICES).filter_map(|pair| Some((clip_text(pair.get(0)?.as_str()?), clip_text(pair.get(1)?.as_str()?)))).collect();
     }
+    if let Some(items) = v.get("items").and_then(Value::as_array) {
+        set.items = clip_items(items.iter().take(MAX_CHOICES.saturating_mul(4)).filter_map(Value::as_str));
+    }
     if let Some(sh) = p::bool(v, "shuffleChoices") {
         set.shuffle_choices = sh;
     }
@@ -889,7 +912,7 @@ fn apply_settings(set: &mut Answer, v: &Value) {
 /// answer. Returns the blocks to insert, in order.
 pub(super) fn exercise_blocks(s: &mut Session, v: &Value, kind_name: &str) -> Result<(Vec<Paragraph>, Vec<Option<Value>>), CmdError> {
     let kind = Kind::parse(kind_name)
-        .ok_or_else(|| CmdError::Params("kind: problem, open, choice, trueFalse, calc, drawing, worked, cloze or matching".into()))?;
+        .ok_or_else(|| CmdError::Params("kind: problem, open, choice, trueFalse, calc, drawing, worked, cloze, matching or ordering".into()))?;
     let true_false = kind_name == "trueFalse";
     let mode = Mode::of_kind(kind_name);
     let w = super::words(s);
@@ -1156,6 +1179,10 @@ pub(super) fn update(s: &mut Session) -> bool {
                 }
             }
             let Some((a, b)) = it.answer else { continue };
+            if it.settings.mode == Mode::Ordering {
+                changed |= super::stem_items::ordering::update(s, (a, b), &it.settings.items, &ex.data, (e, q_idx), shown);
+                continue;
+            }
             if it.settings.mode == Mode::Matching {
                 changed |= super::stem_items::update_matching(
                     s,
@@ -1658,6 +1685,29 @@ pub(super) fn choices(s: &Session, (a, b): (usize, usize)) -> Vec<(String, bool)
         .collect()
 }
 
+/// The options' texts in the order the teacher wrote them (`strix:choiceIdx`), not the order
+/// the active variant shows them in when they are shuffled.
+fn canonical_choice_texts(s: &Session, (a, b): (usize, usize)) -> Vec<String> {
+    if let Some(cs) = super::true_false::choices(s, (a, b)) {
+        return cs.into_iter().map(|(t, _)| t).collect();
+    }
+    let mut found: Vec<(usize, String)> = (a..=b)
+        .filter_map(|i| s.doc.body.get(i).and_then(|b| b.as_para()))
+        .filter(|p| p.props.style.as_deref() == Some(STYLE_CHOICE))
+        .take(MAX_CHOICES)
+        .enumerate()
+        .map(|(shown, p)| {
+            let idx = span(p, TAG_BOX).and_then(|(at, _)| match p.object_at(at) {
+                Some(InlineObject::ControlStart { control }) => super::items_ext::read_choice_idx(control),
+                _ => None,
+            });
+            (idx.unwrap_or(shown), choice_text(p))
+        })
+        .collect();
+    found.sort_by_key(|(idx, _)| *idx);
+    found.into_iter().map(|(_, t)| t).collect()
+}
+
 /// The optional teacher diagnostic rationale stored on each option in `(a, b)`.
 pub(super) fn rationales_of(s: &Session, (a, b): (usize, usize)) -> Vec<Option<String>> {
     if let Some(rs) = super::true_false::rationales(s, (a, b)) {
@@ -1753,6 +1803,8 @@ pub(super) fn summary_lines(
                     }
                     words.join(", ")
                 }
+                // The rows' letters in the right order.
+                Mode::Ordering => super::stem_items::ordering::summary(&it.settings.items, &layout.exercises.get(e)?.data, e, k)?,
                 Mode::Drawing | Mode::Worked | Mode::Matching => return None,
             };
             let label = labels.get(k).cloned().unwrap_or_default();
@@ -1932,6 +1984,9 @@ fn state(s: &Session, e: usize) -> Value {
                     if it.settings.mode == Mode::Matching {
                         o.insert("pairs".into(), json!(it.settings.pairs));
                     }
+                    if it.settings.mode == Mode::Ordering {
+                        o.insert("items".into(), json!(it.settings.items));
+                    }
                     o.insert("height".into(), json!((f64::from(it.settings.height) * 100.0).round() / 100.0));
                     o.insert("grid".into(), json!(it.settings.grid));
                     o.insert("spacing".into(), json!((f64::from(it.settings.spacing) * 100.0).round() / 100.0));
@@ -1998,19 +2053,24 @@ pub(super) fn set_question_points(s: &mut Session, v: &Value) -> CmdResult {
 /// correct options).
 pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     let e = super::target(s, v)?;
+    // A mode asked for: the question converted as Question Mode does, then the other settings
+    // (an ordering's `items`) applied to it. The question is found before the conversion, which
+    // moves the paragraphs the caret finds it by.
+    let retyped = if v.get("type").is_some() { Some(retype(s, v, e)?) } else { None };
     let layout = scan(s);
     let ex = layout.exercises.get(e).ok_or_else(|| CmdError::Params("no such exercise".into()))?;
-    let changes = ["points", "height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales"]
+    let changes = ["points", "height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales", "items"]
         .iter()
         .any(|k| v.get(*k).is_some());
     if !changes && v.get("resultFormat").is_none() {
         return Ok(state(s, e));
     }
     let its = items(s, &layout, e);
-    let q = match p::u64(v, "question") {
-        Some(n) if n >= 1 => usize::try_from(n - 1).unwrap_or(usize::MAX),
-        Some(_) => return Err(CmdError::Params("question: 1-based".into())),
-        None => question_at_caret(s, &layout, e).ok_or_else(|| CmdError::Params("question: which one (1-based)".into()))?,
+    let q = match (retyped, p::u64(v, "question")) {
+        (Some(q), _) => q,
+        (None, Some(n)) if n >= 1 => usize::try_from(n - 1).unwrap_or(usize::MAX),
+        (None, Some(_)) => return Err(CmdError::Params("question: 1-based".into())),
+        (None, None) => question_at_caret(s, &layout, e).ok_or_else(|| CmdError::Params("question: which one (1-based)".into()))?,
     };
     let it = its.get(q).ok_or_else(|| CmdError::Params("no such question".into()))?;
     let format = v.get("resultFormat").map(super::result_format::parse).transpose()?;
@@ -2031,7 +2091,7 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
         return Ok(state(s, e));
     }
     let Some((a, b)) = it.answer else {
-        let answer_only = ["height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales"]
+        let answer_only = ["height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales", "items"]
             .iter()
             .any(|k| v.get(*k).is_some());
         if answer_only {
@@ -2075,6 +2135,31 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     super::update(s);
     s.clamp_selection();
     Ok(state(s, e))
+}
+
+/// `exercise.questions`' `type`: converts the question (`question`, or the one at the caret) of
+/// exercise `e` with [`set_mode`] when it is in another mode. The mode a question reports is
+/// no change: `choice` leaves a true/false question as it is, `trueFalse` makes one. The
+/// question (0-based), for the other settings.
+fn retype(s: &mut Session, v: &Value, e: usize) -> Result<usize, CmdError> {
+    const TYPES: &str = "type: open, choice, trueFalse, calc, drawing, worked, cloze, matching or ordering";
+    let ty = v.get("type").and_then(Value::as_str).ok_or_else(|| CmdError::Params(TYPES.into()))?;
+    let want = Mode::parse(ty).ok_or_else(|| CmdError::Params(TYPES.into()))?;
+    let layout = scan(s);
+    if layout.exercises.get(e).is_none() {
+        return Err(CmdError::Params("no such exercise".into()));
+    }
+    let q = match p::u64(v, "question") {
+        Some(n) if n >= 1 => usize::try_from(n - 1).unwrap_or(usize::MAX),
+        Some(_) => return Err(CmdError::Params("question: 1-based".into())),
+        None => question_at_caret(s, &layout, e).ok_or_else(|| CmdError::Params("question: which one (1-based)".into()))?,
+    };
+    let its = items(s, &layout, e);
+    let it = its.get(q).ok_or_else(|| CmdError::Params("no such question".into()))?;
+    if it.settings.mode != want || (ty == "trueFalse" && !it.settings.true_false) {
+        set_mode(s, &json!({"exercise": e + 1, "question": q + 1, "type": ty}))?;
+    }
+    Ok(q)
 }
 
 fn apply_choice_edits(s: &mut Session, (a, b): (usize, usize), v: &Value, shown: bool) {
@@ -2180,9 +2265,10 @@ pub(super) fn build_choice_paras(
 /// `trueFalse`, `calc`, and `drawing`, keeping its question paragraph (`TAG_ITEM` + `TAG_POINTS`)
 /// untouched and preserving existing working/options across compatible modes.
 pub(super) fn set_mode(s: &mut Session, v: &Value) -> CmdResult {
-    let ty = p::str(v, "type").ok_or_else(|| CmdError::Params("type: open, choice, trueFalse, calc, drawing, worked, cloze or matching".into()))?;
-    let new_mode =
-        Mode::parse(ty).ok_or_else(|| CmdError::Params("type: open, choice, trueFalse, calc, drawing, worked, cloze or matching".into()))?;
+    let ty = p::str(v, "type")
+        .ok_or_else(|| CmdError::Params("type: open, choice, trueFalse, calc, drawing, worked, cloze, matching or ordering".into()))?;
+    let new_mode = Mode::parse(ty)
+        .ok_or_else(|| CmdError::Params("type: open, choice, trueFalse, calc, drawing, worked, cloze, matching or ordering".into()))?;
     let want_tf = ty == "trueFalse";
     let e = super::target(s, v)?;
     let layout = scan(s);
@@ -2204,21 +2290,49 @@ pub(super) fn set_mode(s: &mut Session, v: &Value) -> CmdResult {
     let (a, b) =
         it.answer.ok_or_else(|| CmdError::Disabled("this question has no answer part (a problem's question is answered in the solution)".into()))?;
     let old_mode = it.settings.mode;
+    // A table still takes up space when hidden, so keep the original answer in every mode.
+    if new_mode == Mode::Ordering && old_mode != Mode::Ordering && !all_paras(s, (a, b)) {
+        return Err(CmdError::Disabled("the answer holds a table, which an ordering question can't keep: move or delete the table first".into()));
+    }
+    let written = |m: Mode| !matches!(m, Mode::Choice | Mode::Matching | Mode::Ordering);
     let outer = outer_ends_after_answer(s, a, b);
     let mut set = it.settings.clone();
     set.mode = new_mode;
     set.choice = new_mode == Mode::Choice;
     set.true_false = new_mode == Mode::Choice && want_tf;
+    // From multiple choice to ordering, the options become the items.
+    if new_mode == Mode::Ordering && old_mode == Mode::Choice {
+        let from_options = clip_items(canonical_choice_texts(s, (a, b)).iter().map(String::as_str));
+        if !from_options.is_empty() {
+            set.items = from_options;
+        }
+    }
     let set = set.sanitized();
 
-    if new_mode == Mode::Matching && old_mode != new_mode {
+    // An answer the teacher wrote (a working, a text, a drawing) is kept, hidden, under an
+    // ordering's rows, and comes back when the question goes to a mode written in the same way.
+    let mut range = (a, b);
+    if new_mode == Mode::Ordering && written(old_mode) {
+        keep_for_ordering(s, (a, b), outer, &set)?;
+    } else if matches!(new_mode, Mode::Matching | Mode::Ordering) && old_mode != new_mode {
         convert_non_choice(s, (a, b), outer, new_mode, &set)?;
     } else {
+        if old_mode == Mode::Ordering
+            && written(new_mode)
+            && let Some(kept) = restore_from_ordering(s, (a, b))
+        {
+            range = kept;
+        }
+        let (a, b) = range;
         match (old_mode == Mode::Choice, new_mode == Mode::Choice) {
             (false, false) if old_mode != new_mode => convert_non_choice(s, (a, b), outer, new_mode, &set)?,
             (false, false) => {}
             (true, true) => convert_choice_submode(s, (a, b), outer, want_tf, &set, w)?,
-            (false, true) => convert_to_choice(s, (a, b), outer, want_tf, &set, w),
+            // From ordering, the items become the options.
+            (false, true) => {
+                let items = if old_mode == Mode::Ordering { set.items.as_slice() } else { &[] };
+                convert_to_choice(s, (a, b), outer, want_tf, &set, w, items);
+            }
             (true, false) => convert_from_choice(s, (a, b), outer, new_mode, &set, w),
         }
     }
@@ -2284,11 +2398,95 @@ fn clear_equation_answer_marks(s: &mut Session, a: usize, b: usize) {
     }
 }
 
+/// Whether every block of `a..=b` is a paragraph.
+fn all_paras(s: &Session, (a, b): (usize, usize)) -> bool {
+    (a..=b).all(|i| s.doc.body.get(i).is_some_and(|bl| bl.as_para().is_some()))
+}
+
+/// To ordering from an answer the teacher wrote: its paragraphs stay after the ordering's rows,
+/// hidden (text and marks, without their squares: they take no room in either copy), the
+/// result line and the result's mark left out (both come back with a calculation); the answer
+/// control opens on the rows' paragraph, put in front.
+fn keep_for_ordering(s: &mut Session, (a, mut b): (usize, usize), outer: usize, set: &Answer) -> Result<(), CmdError> {
+    strip_answer_ends(s, b, outer)?;
+    for i in ((a + 1)..=b).rev() {
+        if s.doc.body.get(i).and_then(|bl| bl.as_para()).is_some_and(|p| span(p, TAG_LINE).is_some()) {
+            s.doc.body.remove(i);
+            b = b.saturating_sub(1);
+        }
+    }
+    clear_equation_answer_marks(s, a, b);
+    let block = s.doc.body.get_mut(a).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
+    let Block::Para(first) = Arc::make_mut(block) else { return Err(CmdError::Failed("answer vanished".into())) };
+    let at = span_block(first, TAG_ANSWER).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
+    let mut answer = control_at_mut(first, at).map(|c| c.clone()).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
+    first.delete(at, at + OBJ.len_utf8()).map_err(|e| CmdError::Failed(e.to_string()))?;
+    write_answer(&mut answer, set);
+    if let Some(block) = s.doc.body.get_mut(b)
+        && let Block::Para(last) = Arc::make_mut(block)
+    {
+        append_ends(last, 1 + outer);
+    }
+    for i in a..=b {
+        if let Some(block) = s.doc.body.get_mut(i)
+            && let Block::Para(p) = Arc::make_mut(block)
+        {
+            p.props.graph = None;
+            for r in &mut p.runs {
+                r.props.hidden = Some(true);
+            }
+            p.mark.hidden = Some(true);
+            p.touch();
+        }
+    }
+    s.doc.body.insert(a, para_block(super::stem_items::ordering::answer_para(STYLE_ANSWER, answer, set.items.len(), 0)));
+    Ok(())
+}
+
+/// From ordering: the paragraphs kept under its rows ([`keep_for_ordering`]) shown again, the
+/// answer control back on the first and the rows' paragraph gone. The answer's new blocks, or
+/// `None` when nothing was kept (an ordering made as one): the answer is then made anew.
+fn restore_from_ordering(s: &mut Session, (a, b): (usize, usize)) -> Option<(usize, usize)> {
+    if b <= a || !all_paras(s, (a, b)) {
+        return None;
+    }
+    let rows = s.doc.body.get(a)?.as_para()?;
+    let at = span_block(rows, TAG_ANSWER)?;
+    if !super::stem_items::ordering::has_rows(s, (a, a)) {
+        return None;
+    }
+    let mut answer = match rows.object_at(at) {
+        Some(InlineObject::ControlStart { control }) => control.clone(),
+        _ => return None,
+    };
+    answer.showing_placeholder = false;
+    s.doc.body.remove(a);
+    let b = b - 1;
+    for i in a..=b {
+        if let Some(block) = s.doc.body.get_mut(i)
+            && let Block::Para(p) = Arc::make_mut(block)
+        {
+            for r in &mut p.runs {
+                r.props.hidden = None;
+            }
+            p.mark.hidden = None;
+            if i == a {
+                let props = p.props_of_char(0).clone();
+                let _ = p.insert_object(0, InlineObject::ControlStart { control: answer.clone() }, &props);
+            }
+            p.touch();
+        }
+    }
+    Some((a, b))
+}
+
 fn convert_non_choice(s: &mut Session, (a, mut b): (usize, usize), outer: usize, new_mode: Mode, set: &Answer) -> Result<(), CmdError> {
-    // A matching's generated rows go with it: the answer part is made anew, as it is for one.
-    let was_matching =
-        (a..=b).any(|i| s.doc.body.get(i).and_then(|bl| bl.as_para()).is_some_and(|p| span(p, super::stem_items::TAG_MATCH_ROW).is_some()));
-    if new_mode == Mode::Matching || was_matching {
+    // A matching's or an ordering's generated rows go with it: the answer part is made anew, as
+    // it is for one.
+    let was_matching = (a..=b)
+        .any(|i| s.doc.body.get(i).and_then(|bl| bl.as_para()).is_some_and(|p| span(p, super::stem_items::TAG_MATCH_ROW).is_some()))
+        || super::stem_items::ordering::has_rows(s, (a, b));
+    if matches!(new_mode, Mode::Matching | Mode::Ordering) || was_matching {
         let w = super::words(s);
         let mut blocks = question_blocks(s, w, None, set, &[], None);
         if let Some(last) = blocks.last_mut() {
@@ -2381,11 +2579,21 @@ fn convert_choice_submode(
     Ok(())
 }
 
-fn convert_to_choice(s: &mut Session, (a, b): (usize, usize), outer: usize, want_tf: bool, set: &Answer, w: &'static super::words::Words) {
+fn convert_to_choice(
+    s: &mut Session,
+    (a, b): (usize, usize),
+    outer: usize,
+    want_tf: bool,
+    set: &Answer,
+    w: &'static super::words::Words,
+    items: &[String],
+) {
     let mut answer_ctl = control(TAG_ANSWER, w.answer, ControlLock::SdtLocked);
     write_answer(&mut answer_ctl, set);
     let init = if want_tf {
         vec![(w.true_word.to_string(), false, None), (w.false_word.to_string(), false, None)]
+    } else if !items.is_empty() {
+        items.iter().map(|t| (t.clone(), false, None)).collect()
     } else {
         vec![(String::new(), false, None); 4]
     };

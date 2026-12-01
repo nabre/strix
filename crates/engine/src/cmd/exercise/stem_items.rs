@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use wordcraft_doc::{Block, InlineObject};
 
+pub(super) mod ordering;
+
 pub const TAG_BLANK: &str = "strix:blank";
 pub(super) const TAG_MATCH_ROW: &str = "strix:matchingRow";
 

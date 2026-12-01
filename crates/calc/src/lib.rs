@@ -51,10 +51,12 @@ mod worksheet;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_matrix;
+#[cfg(test)]
 mod tests_system;
 
 pub use error::CalcError;
-pub use eval::{Scope, Value, Vector};
+pub use eval::{Matrix, Scope, Value, Vector};
 pub use format::format_number;
 pub use quantity::{BASE_SYMBOLS, Dim, Quantity};
 pub use table::{CellNames, TableResult, is_blank, ordinals};

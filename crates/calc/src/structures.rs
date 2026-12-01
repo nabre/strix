@@ -550,8 +550,8 @@ mod tests {
         assert_eq!(last(&["a = ⌊3.5⌋", "a ="]), "a = 3");
         assert_eq!(last(&["a = {2+1}·2", "a ="]), "a = 6");
         assert_eq!(last(&["a = ∛8", "a ="]), "a = 2");
+        shows("■(1&2@3&4) =", "■(1&2@3&4) = ■(1&2@3&4)");
         let err = |s: &str| last_error(&[s]);
-        assert!(matches!(err("■(1&2@3&4) ="), Some(CalcError::Structure(_))));
         assert!(matches!(err("├|■(1&2&3@4&5&6)|┤ ="), Some(CalcError::Structure(_))));
         assert!(err("■(1&2@3) =").is_some());
         assert!(err("├|■(1 m&2@3&4)|┤ =").is_some());
