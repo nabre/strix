@@ -1,0 +1,684 @@
+//! An exercise's **results table** (docs/exercise.md, Results table): one row for each result of
+//! each question — the question's label, the result's symbol, its value and its unit — generated
+//! from the same results as the results summary and rebuilt with it ([`update`], run by
+//! [`super::update`]), so it follows a variant, the data or the working at once.
+//!
+//! It is turned on and off per exercise (`exercise.resultsTable {"on"}`); the setting is kept on
+//! the exercise control (a `strix:exerciseResultsTable` element Word ignores), so the table comes
+//! back as it was after saving. The table itself is a top-level table right after the exercise,
+//! in a read-only content control tagged `strix:resultsTable` that can't be deleted by accident;
+//! it is the corrected copy's: an exercise whose solution is hidden (the students' copy) hides
+//! its table too, as hidden text. A table no exercise asks for (its exercise deleted, turned off,
+//! or moved away from it) goes.
+//!
+//! A calculation's result `M = 30,375 kN·m` gives the symbol `M` (written as an equation, so
+//! `V_B` shows its subscript), the value `30,375` and the unit `kN·m`, exactly as the summary
+//! writes them (Question Settings' result format, the document's decimal comma). A multiple
+//! choice or true/false question gives its correct options, a text to complete its hidden words,
+//! in the value column with no symbol or unit; a question without a result gives no row.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use wordcraft_doc::control::{ContentControl, ControlLock};
+use wordcraft_doc::math::{Math, parse_linear};
+use wordcraft_doc::para::OBJ;
+use wordcraft_doc::props::{Align, CharProps};
+use wordcraft_doc::table::{Cell, Row as TableRow, Table};
+use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
+
+use super::items::{self, Mode};
+use super::{Layout, Part, TAG_EXERCISE, control, exercise_at_caret, exercise_words, scan};
+use crate::{CmdError, CmdResult, Session, p};
+
+/// The tag of the table's content control.
+pub const TAG_RESULTS_TABLE: &str = "strix:resultsTable";
+/// The element on the exercise control saying the exercise has a results table.
+const EL: &str = "strix:exerciseResultsTable";
+/// Most rows in one table; longest text in a cell, in characters.
+const MAX_ROWS: usize = 500;
+const MAX_CELL: usize = 200;
+
+/// One row: the question's label, the result's symbol, value and unit (each possibly empty).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Row {
+    pub question: String,
+    pub symbol: String,
+    pub value: String,
+    pub unit: String,
+}
+
+impl Row {
+    fn json(&self) -> Value {
+        json!({"question": self.question, "symbol": self.symbol, "value": self.value, "unit": self.unit})
+    }
+}
+
+/// Whether an exercise control asks for a results table.
+fn wanted(ctl: &ContentControl) -> bool {
+    let open = format!("<{EL} ");
+    ctl.extra.iter().any(|x| x.starts_with(&open) && x.contains("on=\"1\""))
+}
+
+/// Keep the setting on an exercise control (nothing when off).
+fn write(ctl: &mut ContentControl, on: bool) {
+    let open = format!("<{EL} ");
+    ctl.extra.retain(|x| !x.starts_with(&open));
+    if on {
+        ctl.extra.push(format!("<{EL} on=\"1\"/>"));
+    }
+}
+
+/// The exercise control opening in top-level paragraph `start`.
+fn exercise_control(s: &Session, start: usize) -> Option<&ContentControl> {
+    let Block::Para(p) = &**s.doc.body.get(start)? else { return None };
+    p.objects.iter().find_map(|o| match o {
+        InlineObject::ControlStart { control } if control.tag == TAG_EXERCISE => Some(&**control),
+        _ => None,
+    })
+}
+
+/// Whether exercise `e` asks for a results table.
+fn is_on(s: &Session, layout: &Layout, e: usize) -> bool {
+    layout.exercises.get(e).and_then(|x| exercise_control(s, x.start)).is_some_and(wanted)
+}
+
+/// Keep `on` on the control of the exercise opening in top-level paragraph `start`.
+fn set_on(s: &mut Session, start: usize, on: bool) -> Result<(), CmdError> {
+    let gone = || CmdError::Failed("exercise vanished".into());
+    let block = s.doc.body.get_mut(start).ok_or_else(gone)?;
+    let Block::Para(p) = Arc::make_mut(block) else { return Err(gone()) };
+    let ctl = p
+        .objects
+        .iter_mut()
+        .find_map(|o| match o {
+            InlineObject::ControlStart { control } if control.tag == TAG_EXERCISE => Some(control),
+            _ => None,
+        })
+        .ok_or_else(gone)?;
+    write(ctl, on);
+    p.touch();
+    Ok(())
+}
+
+fn table_control(t: &Table) -> Option<&ContentControl> {
+    t.controls.open.iter().find(|c| c.tag == TAG_RESULTS_TABLE)
+}
+
+fn is_results_table(b: &Block) -> bool {
+    matches!(b, Block::Table(t) if table_control(t).is_some())
+}
+
+/// The last top-level block of exercise `e`.
+fn last_block(layout: &Layout, e: usize) -> Option<usize> {
+    layout.parts.iter().rposition(|(x, _)| *x == Some(e))
+}
+
+/// The exercise whose results table top-level block `i` would be: the one ending just before it.
+fn owner(layout: &Layout, i: usize) -> Option<usize> {
+    layout.parts.get(i.checked_sub(1)?).and_then(|(x, _)| *x).filter(|&e| last_block(layout, e).is_some_and(|l| l + 1 == i))
+}
+
+/// `t` cut to [`MAX_CELL`] characters, without line breaks or object markers.
+fn clip(t: &str) -> String {
+    t.chars().filter(|&c| c != OBJ && c != '\n' && c != '\r').take(MAX_CELL).collect::<String>().trim().to_string()
+}
+
+/// Where the unit starts in a value as shown (`15 cm²` → `cm²`, `1 500 kN·m` → `kN·m`,
+/// `1,5·10³ m` → `m`, `2.5` → none): after the number, its digit groups, sign and power of ten.
+fn unit_start(value: &str) -> usize {
+    let numeric = |c: char| {
+        c.is_ascii_digit()
+            || c.is_whitespace()
+            || matches!(c, '±' | '^' | '.' | ',' | '+' | '-' | '−' | '\u{2009}' | '\u{202F}' | '\u{00A0}' | '\'' | '·' | '×' | 'E' | 'e')
+            || "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻".contains(c)
+    };
+    let chars: Vec<(usize, char)> = value.char_indices().collect();
+    let mut cut = 0;
+    for (k, &(i, c)) in chars.iter().enumerate() {
+        // `e`/`E`, `·` and `×` only inside a number (`1.5e3`, `1,5·10³`), never a unit's start.
+        let joins = matches!(c, 'e' | 'E' | '·' | '×');
+        let next_numeric = chars.get(k + 1).is_some_and(|&(_, n)| n.is_ascii_digit() || matches!(n, '+' | '-' | '−'));
+        if !numeric(c) || (joins && !next_numeric) {
+            break;
+        }
+        cut = i + c.len_utf8();
+    }
+    cut
+}
+
+/// A calculation's result as the calculations show it (`M = 30,375 kN·m`) split into its row:
+/// the symbol before the first `=`, the value and unit after the last. A warning or a result
+/// without `=` is all value.
+fn calc_row(label: &str, found: &str) -> Row {
+    let found = found.trim();
+    let question = label.to_string();
+    if found.starts_with('⚠') {
+        return Row { question, value: clip(found), ..Row::default() };
+    }
+    let (Some((symbol, _)), Some((_, value))) = (found.split_once(" = "), found.rsplit_once(" = ")) else {
+        return Row { question, value: clip(found), ..Row::default() };
+    };
+    let value = value.trim();
+    let cut = unit_start(value);
+    let (number, unit) = if cut == 0 { (value, "") } else { (value.get(..cut).unwrap_or(value), value.get(cut..).unwrap_or_default()) };
+    Row { question, symbol: clip(symbol), value: clip(number), unit: clip(unit) }
+}
+
+/// The words hidden in the blocks `a..=b` (a text to complete), in order.
+fn hidden_words(s: &Session, (a, b): (usize, usize)) -> Vec<String> {
+    (a..=b)
+        .filter_map(|i| s.doc.body.get(i)?.as_para())
+        .flat_map(|p| {
+            super::expr::expr_spans(p).into_iter().filter_map(|(at, _)| match p.object_at(at) {
+                Some(InlineObject::ControlStart { control }) => super::word_blank::read(control),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// The rows of exercise `e`, from `answers` (the result equations' values by exercise and
+/// question, as the summary has them): what the summary lists, one row per result.
+pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(usize, u32), Vec<String>>) -> Vec<Row> {
+    let Some(ex) = layout.exercises.get(e) else { return Vec::new() };
+    let found = |k: usize| {
+        let n = u32::try_from(k + 1).unwrap_or(u32::MAX);
+        answers.get(&(e, n)).map(Vec::as_slice).unwrap_or_default()
+    };
+    let label = |k: usize| ex.questions.get(k).map(|q| q.label.clone()).unwrap_or_default();
+    let mut out = Vec::new();
+    if ex.kind.quiz() {
+        let w = exercise_words(s, layout, e);
+        let its = items::items(s, layout, e);
+        // A lone question has no letter (as the summary writes it).
+        let lone = its.len() == 1;
+        for (k, it) in its.iter().enumerate() {
+            let label = if lone { String::new() } else { label(k) };
+            match it.settings.mode {
+                Mode::Choice => {
+                    let right = it.answer.map(|r| items::correct_letters(s, r, it.settings.true_false, w)).unwrap_or_default();
+                    if !right.is_empty() {
+                        out.push(Row { question: label, value: clip(&right.join(", ")), ..Row::default() });
+                    }
+                }
+                Mode::Calc => out.extend(found(k).iter().map(|f| calc_row(&label, f))),
+                Mode::Cloze => {
+                    let words = hidden_words(s, (it.question, it.answer.map_or(it.question, |(_, b)| b)));
+                    if !words.is_empty() {
+                        out.push(Row { question: label, value: clip(&words.join(", ")), ..Row::default() });
+                    }
+                }
+                Mode::Open | Mode::Drawing | Mode::Worked | Mode::Matching => {}
+            }
+        }
+    } else {
+        for k in 0..ex.questions.len() {
+            out.extend(found(k).iter().map(|f| calc_row(&label(k), f)));
+        }
+    }
+    out.truncate(MAX_ROWS);
+    out
+}
+
+/// The column headings in the exercise's language (told by its words).
+fn headings(w: &super::words::Words) -> [&'static str; 4] {
+    match w.exercise {
+        "Esercizio" => [w.question_col, "Simbolo", "Valore", "Unità"],
+        "Exercice" => [w.question_col, "Symbole", "Valeur", "Unité"],
+        "Aufgabe" => [w.question_col, "Symbol", "Wert", "Einheit"],
+        _ => [w.question_col, "Symbol", "Value", "Unit"],
+    }
+}
+
+/// A cell `width` points wide holding `text`, or (`math`) the equation of `text`.
+fn cell(text: &str, align: Align, bold: bool, math: bool, width: f32) -> Cell {
+    let chr = CharProps { bold: bold.then_some(true), ..CharProps::default() };
+    let mut para = if math { Paragraph::new() } else { Paragraph::with_text(text, chr.clone()) };
+    if math && !text.is_empty() {
+        let eq = InlineObject::Equation { linear: text.to_string(), math: Math { nodes: parse_linear(text), ..Math::default() }, display: false };
+        let _ = para.insert_object(0, eq, &chr);
+    }
+    para.props.align = Some(align);
+    para.props.space_after = Some(0.0);
+    para.props.space_before = Some(0.0);
+    let mut c = Cell::empty();
+    c.blocks = vec![para_block(para)];
+    c.props.width = Some(width);
+    c
+}
+
+/// The table for `rows`, `width` points wide, headed in the words `w`.
+fn build(rows: &[Row], w: &super::words::Words, width: f32) -> Table {
+    let width = if width.is_finite() { width.clamp(72.0, 2000.0) } else { 450.0 };
+    let grid: Vec<f32> = [0.16, 0.22, 0.36, 0.26].iter().map(|f| width * f).collect();
+    let col = |k: usize| grid.get(k).copied().unwrap_or(72.0);
+    let mut t = Table::new(1, grid.len(), width);
+    let heads = headings(w);
+    let mut header =
+        TableRow { cells: heads.iter().enumerate().map(|(k, h)| cell(h, Align::Center, true, false, col(k))).collect(), ..TableRow::default() };
+    header.props.header = true;
+    let mut out = vec![header];
+    for r in rows {
+        out.push(TableRow {
+            cells: vec![
+                cell(&r.question, Align::Center, false, false, col(0)),
+                cell(&r.symbol, Align::Center, false, true, col(1)),
+                cell(&r.value, Align::Right, false, false, col(2)),
+                cell(&r.unit, Align::Left, false, false, col(3)),
+            ],
+            ..TableRow::default()
+        });
+    }
+    t.grid = grid;
+    t.rows = out;
+    t
+}
+
+/// What a rebuild would change in a table: each cell's text (equations by their linear text).
+fn shape(t: &Table) -> (Vec<Vec<String>>, usize) {
+    let rows = t
+        .rows
+        .iter()
+        .map(|r| {
+            r.cells.iter().map(|c| c.blocks.iter().filter_map(|b| b.as_para()).map(Paragraph::plain_text).collect::<Vec<_>>().join(" ")).collect()
+        })
+        .collect();
+    (rows, t.grid.len())
+}
+
+/// A new table's control: read-only, can't be deleted.
+fn new_control() -> ContentControl {
+    control(TAG_RESULTS_TABLE, "Results table", ControlLock::SdtContentLocked)
+}
+
+/// Every exercise that asks for a results table has one right after it, its rows from `answers`
+/// (by exercise and question, as the results summary has them) and hidden when its solution is;
+/// every other results table goes. Whether anything changed.
+pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String>>) -> bool {
+    let mut changed = false;
+    // The tables no exercise asks for (or a second one after the same exercise), from the last.
+    let layout = scan(s);
+    let stale: Vec<usize> = s
+        .doc
+        .body
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| is_results_table(b) && !owner(&layout, *i).is_some_and(|e| is_on(s, &layout, e)))
+        .map(|(i, _)| i)
+        .collect();
+    for i in stale.into_iter().rev() {
+        if i < s.doc.body.len() {
+            s.doc.body.remove(i);
+            changed = true;
+        }
+    }
+    if changed {
+        s.doc.ensure_nonempty();
+    }
+    let layout = scan(s);
+    // From the last exercise, so a table put in leaves the blocks before it where they were.
+    for e in (0..layout.exercises.len()).rev() {
+        if !is_on(s, &layout, e) {
+            continue;
+        }
+        let Some(last) = last_block(&layout, e) else { continue };
+        let at = last + 1;
+        let rows = rows(s, &layout, e, answers);
+        let w = exercise_words(s, &layout, e);
+        let width = items::text_width_at(s, last);
+        let mut new = build(&rows, w, width);
+        match s.doc.body.get(at).map(|b| &**b) {
+            Some(Block::Table(old)) if table_control(old).is_some() => {
+                if shape(old) != shape(&new) {
+                    new.controls = old.controls.clone();
+                    new.props = old.props.clone();
+                    if let Some(b) = s.doc.body.get_mut(at) {
+                        *b = Arc::new(Block::Table(new));
+                    }
+                    changed = true;
+                }
+            }
+            _ => {
+                new.controls.open.push(new_control());
+                new.controls.close = 1;
+                let at = at.min(s.doc.body.len());
+                s.doc.body.insert(at, Arc::new(Block::Table(new)));
+                // A paragraph after it, so the text can go on after the table (before the
+                // results summary or at the end of the document).
+                let follows = layout.parts.get(at).map(|(_, part)| *part);
+                if matches!(follows, None | Some(Part::Results)) || !matches!(s.doc.body.get(at + 1).map(|b| &**b), Some(Block::Para(_))) {
+                    s.doc.body.insert(at + 1, para_block(Paragraph::new()));
+                }
+                changed = true;
+            }
+        }
+        // The corrected copy's: hidden with the solution.
+        let hide = !layout.exercises.get(e).is_some_and(|x| x.show.solution);
+        if let Some(b) = s.doc.body.get_mut(at) {
+            changed |= super::show::set_hidden(b, hide);
+        }
+    }
+    if changed {
+        s.touch();
+        s.clamp_selection();
+    }
+    changed
+}
+
+/// The results of every exercise by exercise and question, as the results summary has them.
+fn answers_now(s: &Session, layout: &Layout) -> HashMap<(usize, u32), Vec<String>> {
+    let opts = crate::cmd::calc::options_now(s);
+    let mut answers: HashMap<(usize, u32), Vec<String>> = HashMap::new();
+    for (top, question, text) in crate::cmd::calc::answers(s, &opts) {
+        if let Some(ex) = layout.parts.get(top).and_then(|(x, _)| *x) {
+            answers.entry((ex, question)).or_default().push(text);
+        }
+    }
+    answers
+}
+
+/// The exercise a call is about: the one named (1-based), else the one at the caret (or whose
+/// results table holds it), else the document's only one.
+fn target(s: &Session, v: &Value, layout: &Layout) -> Result<usize, CmdError> {
+    if layout.exercises.is_empty() {
+        return Err(CmdError::Disabled("the document has no exercise".into()));
+    }
+    if let Some(n) = v.get("exercise").filter(|x| !x.is_null()) {
+        let n = n.as_u64().filter(|&n| n >= 1).ok_or_else(|| CmdError::Params("exercise: its number, from 1".into()))?;
+        let e = usize::try_from(n - 1).unwrap_or(usize::MAX);
+        if e >= layout.exercises.len() {
+            return Err(CmdError::Params(format!("exercise: the document has {}", layout.exercises.len())));
+        }
+        return Ok(e);
+    }
+    let in_table = (s.sel.focus.story == StoryRef::Body)
+        .then(|| s.sel.focus.path.0.first().map(|&i| i as usize))
+        .flatten()
+        .filter(|&i| s.doc.body.get(i).is_some_and(|b| is_results_table(b)))
+        .and_then(|i| owner(layout, i));
+    exercise_at_caret(s)
+        .or(in_table)
+        .or_else(|| (layout.exercises.len() == 1).then_some(0))
+        .ok_or_else(|| CmdError::Disabled("the cursor isn't in an exercise".into()))
+}
+
+/// `exercise.resultsTable`: turn exercise `e`'s results table on or off (`"on"`); without it,
+/// read it → `{"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}]}`.
+pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
+    let layout = scan(s);
+    let e = target(s, v, &layout)?;
+    let on = match v.get("on") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(p::bool(v, "on").ok_or_else(|| CmdError::Params("on: true or false".into()))?),
+    };
+    if let Some(on) = on
+        && on != is_on(s, &layout, e)
+    {
+        let start = layout.exercises.get(e).map(|x| x.start).ok_or_else(|| CmdError::Failed("exercise vanished".into()))?;
+        set_on(s, start, on)?;
+        s.touch();
+        super::update(s);
+        s.clamp_selection();
+    }
+    let layout = scan(s);
+    let on = is_on(s, &layout, e);
+    let rows: Vec<Value> = if on { rows(s, &layout, e, &answers_now(s, &layout)).iter().map(Row::json).collect() } else { Vec::new() };
+    Ok(json!({"exercise": e + 1, "on": on, "rows": rows}))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use wordcraft_doc::{Block, Document};
+
+    use super::*;
+
+    fn run(s: &mut Session, id: &str, v: Value) -> Value {
+        s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    /// The template with a problem of two calculation questions in two variants.
+    fn calc() -> Session {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "file.new", json!({"template": "calc"}));
+        s
+    }
+
+    fn tables(s: &Session) -> Vec<&Table> {
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| match &**b {
+                Block::Table(t) if table_control(t).is_some() => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The table's cells as text (equations by their linear text), its header row first.
+    fn grid(s: &Session) -> Vec<Vec<String>> {
+        tables(s).first().map(|t| shape(t).0).unwrap_or_default()
+    }
+
+    /// The results summary's lines, as text.
+    fn summary(s: &Session) -> Vec<String> {
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .filter(|p| p.props.style.as_deref() == Some(super::super::STYLE_RESULT))
+            .map(super::super::plain_shown)
+            .collect()
+    }
+
+    /// Whether every run of the table is hidden text (and at least one is).
+    fn hidden(t: &Table) -> bool {
+        let runs: Vec<bool> = t
+            .rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .flat_map(|c| &c.blocks)
+            .filter_map(|b| b.as_para())
+            .flat_map(|p| p.runs.iter().map(|r| r.props.hidden == Some(true)).chain(std::iter::once(p.mark.hidden == Some(true))))
+            .collect();
+        !runs.is_empty() && runs.iter().all(|h| *h)
+    }
+
+    fn values(r: &Value) -> Vec<(String, String, String, String)> {
+        r["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let f = |k: &str| r[k].as_str().unwrap().to_string();
+                (f("question"), f("symbol"), f("value"), f("unit"))
+            })
+            .collect()
+    }
+
+    /// Criterion 1: a row per result, its value and unit those of the summary.
+    #[test]
+    fn a_row_per_result_with_the_summarys_values() {
+        let mut s = calc();
+        let off = run(&mut s, "exercise.resultsTable", json!({}));
+        assert_eq!(off, json!({"exercise": 1, "on": false, "rows": []}));
+        assert!(tables(&s).is_empty());
+        let r = run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        assert_eq!(r["on"], json!(true));
+        let rows = values(&r);
+        assert_eq!(rows, [("a)".into(), "R".into(), "27".into(), "kN".into()), ("b)".into(), "M".into(), "30.375".into(), "kN·m".into())], "{r}");
+        // The table shows the same rows under its headings.
+        let g = grid(&s);
+        assert_eq!(g.first().map(Vec::len), Some(4), "{g:?}");
+        assert_eq!(g.get(1..).unwrap(), [["a)", "R", "27", "kN"], ["b)", "M", "30.375", "kN·m"]], "{g:?}");
+        // Each value and unit as the summary writes it.
+        let lines = summary(&s);
+        for (q, sym, value, unit) in &rows {
+            assert!(lines.iter().any(|l| l == &format!("{q} {sym} = {value} {unit}")), "{lines:?} lacks {q} {sym} = {value} {unit}");
+        }
+        // Right after the exercise, outside it, and a paragraph after it.
+        let i = s.doc.body.iter().position(|b| is_results_table(b)).unwrap();
+        let layout = scan(&s);
+        assert_eq!(owner(&layout, i), Some(0));
+        assert!(matches!(s.doc.body.get(i + 1).map(|b| &**b), Some(Block::Para(_))));
+        // A second call changes nothing; one undo takes the table away.
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        assert_eq!(tables(&s).len(), 1);
+        assert!(!run(&mut s, "exercise.update", json!({}))["changed"].as_bool().unwrap());
+        assert!(s.undo());
+        assert!(tables(&s).is_empty());
+        assert_eq!(run(&mut s, "exercise.resultsTable", json!({}))["on"], json!(false));
+    }
+
+    /// Criterion 2: another variant, the table's values follow.
+    #[test]
+    fn the_table_follows_the_variant() {
+        let mut s = calc();
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 1}));
+        let g = grid(&s);
+        assert_eq!(g.get(1..).unwrap(), [["a)", "R", "24", "kN"], ["b)", "M", "36", "kN·m"]], "{g:?}");
+        let r = run(&mut s, "exercise.resultsTable", json!({"exercise": 1}));
+        assert_eq!(values(&r)[1].2, "36");
+        // Data changed: the values follow too.
+        run(
+            &mut s,
+            "exercise.setData",
+            json!({"exercise": 1, "data": {"items": [
+                {"symbol": "L", "description": "span", "unit": "m", "values": ["4", "6"]},
+                {"symbol": "q", "description": "uniform load", "unit": "kN/m", "values": ["10", "8"]}
+            ], "variants": ["A", "B"], "active": 0}}),
+        );
+        let g = grid(&s);
+        assert_eq!(g.get(1..).unwrap(), [["a)", "R", "20", "kN"], ["b)", "M", "20", "kN·m"]], "{g:?}");
+    }
+
+    /// Criterion 3: hidden with the solution (the students' copy), gone when turned off.
+    #[test]
+    fn hidden_with_the_solution_and_gone_when_off() {
+        let mut s = calc();
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        assert!(!hidden(tables(&s)[0]));
+        run(&mut s, "exercise.show", json!({"solution": false}));
+        assert!(hidden(tables(&s)[0]), "the students' copy hides it");
+        run(&mut s, "exercise.variant", json!({"exercise": 1, "active": 1}));
+        assert!(hidden(tables(&s)[0]), "rebuilt, still hidden");
+        run(&mut s, "exercise.show", json!({"solution": true}));
+        assert!(!hidden(tables(&s)[0]));
+        let r = run(&mut s, "exercise.resultsTable", json!({"on": false}));
+        assert_eq!(r, json!({"exercise": 1, "on": false, "rows": []}));
+        assert!(tables(&s).is_empty());
+        assert!(!s.doc.body.iter().any(|b| is_results_table(b)));
+    }
+
+    /// Criterion 4: saved as .docx and opened again, the table is there and still follows.
+    #[test]
+    fn kept_in_docx_and_still_updated() {
+        let mut s = calc();
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        let before = grid(&s);
+        let bytes = crate::io::save_bytes("r.docx", &s.doc).unwrap();
+        let mut back = Session::new(crate::io::open_bytes("r.docx", &bytes).unwrap());
+        assert_eq!(grid(&back), before);
+        assert_eq!(run(&mut back, "exercise.resultsTable", json!({}))["on"], json!(true));
+        run(&mut back, "exercise.variant", json!({"exercise": 1, "active": 1}));
+        let g = grid(&back);
+        assert_eq!(g.get(1..).unwrap(), [["a)", "R", "24", "kN"], ["b)", "M", "36", "kN·m"]], "{g:?}");
+        assert_eq!(tables(&back).len(), 1);
+    }
+
+    /// Criterion 5: the figures follow Question Settings' result format and the decimal comma.
+    #[test]
+    fn figures_follow_the_result_format() {
+        let mut s = calc();
+        run(&mut s, "exercise.resultsTable", json!({"on": true}));
+        run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 2, "resultFormat": {"decimals": 1}}));
+        let g = grid(&s);
+        assert_eq!(g.get(2).map(|r| r[2].as_str()), Some("30.4"), "{g:?}");
+        run(&mut s, "calc.recalculate", json!({"decimalComma": true}));
+        let g = grid(&s);
+        assert_eq!(g.get(2).map(|r| r[2].as_str()), Some("30,4"), "{g:?}");
+        assert!(summary(&s).iter().any(|l| l.contains("30,4")), "{:?}", summary(&s));
+        run(&mut s, "exercise.questions", json!({"exercise": 1, "question": 1, "resultFormat": {"decimals": 2}}));
+        let g = grid(&s);
+        assert_eq!(g.get(1).map(|r| r[2].as_str()), Some("27,00"), "{g:?}");
+    }
+
+    /// A quiz: a multiple choice gives its correct options, a true/false its column, a
+    /// calculation its result; an open answer gives no row.
+    #[test]
+    fn quiz_answers_are_values() {
+        let mut s = Session::new(Document::new());
+        run(&mut s, "document.setText", json!({"text": "Intro"}));
+        run(
+            &mut s,
+            "exercise.insert",
+            json!({"kind": "choice", "title": "Quiz", "questions": [
+                {"text": "Quale?", "type": "choice", "choices": ["uno", "due", "tre"], "correct": "B"},
+                {"text": "Vero?", "type": "trueFalse", "correct": 1},
+                {"text": "Spiega", "type": "open"}
+            ]}),
+        );
+        let r = run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        let rows = values(&r);
+        assert_eq!(rows.len(), 2, "{r}");
+        assert_eq!(rows[0], ("a)".into(), String::new(), "B".into(), String::new()));
+        assert_eq!(rows[1].0, "b)");
+        assert!(!rows[1].2.is_empty() && rows[1].1.is_empty() && rows[1].3.is_empty(), "{r}");
+        assert_eq!(grid(&s).len(), 3);
+    }
+
+    /// The table goes with its exercise, and only exercises that ask for one have one.
+    #[test]
+    fn a_table_goes_with_its_exercise() {
+        let mut s = calc();
+        run(&mut s, "caret.docEnd", json!({}));
+        run(&mut s, "exercise.insert", json!({"title": "Secondo", "questions": ["q"]}));
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 1, "on": true}));
+        run(&mut s, "exercise.resultsTable", json!({"exercise": 2, "on": true}));
+        assert_eq!(tables(&s).len(), 2);
+        // The second exercise has no result: a table with its headings alone.
+        assert_eq!(run(&mut s, "exercise.resultsTable", json!({"exercise": 2}))["rows"], json!([]));
+        run(&mut s, "exercise.delete", json!({"exercise": 1}));
+        assert_eq!(tables(&s).len(), 1);
+        let layout = scan(&s);
+        let i = s.doc.body.iter().position(|b| is_results_table(b)).unwrap();
+        assert_eq!(owner(&layout, i), Some(0));
+    }
+
+    #[test]
+    fn values_split_into_symbol_number_and_unit() {
+        let r = calc_row("a)", "V_B = 1 500 kN");
+        assert_eq!((r.symbol.as_str(), r.value.as_str(), r.unit.as_str()), ("V_B", "1 500", "kN"));
+        let r = calc_row("b)", "A = b·h = 1,5·10³ cm²");
+        assert_eq!((r.symbol.as_str(), r.value.as_str(), r.unit.as_str()), ("A", "1,5·10³", "cm²"));
+        let r = calc_row("c)", "n = 2.5");
+        assert_eq!((r.symbol.as_str(), r.value.as_str(), r.unit.as_str()), ("n", "2.5", ""));
+        let r = calc_row("d)", "⚠ unknown name x");
+        assert_eq!((r.symbol.as_str(), r.value.as_str(), r.unit.as_str()), ("", "⚠ unknown name x", ""));
+        let r = calc_row("e)", "E = 3 eV");
+        assert_eq!((r.value.as_str(), r.unit.as_str()), ("3", "eV"));
+    }
+
+    #[test]
+    fn hostile_params_never_panic() {
+        let mut s = Session::new(Document::new());
+        assert!(matches!(s.run("exercise.resultsTable", &json!({})), Err(CmdError::Disabled(_))));
+        let mut s = calc();
+        for v in [
+            json!({"exercise": 0}),
+            json!({"exercise": -1}),
+            json!({"exercise": u64::MAX}),
+            json!({"exercise": "1"}),
+            json!({"exercise": 1.5}),
+            json!({"on": "yes"}),
+            json!({"on": 1}),
+            json!({"exercise": 99, "on": true}),
+        ] {
+            assert!(s.run("exercise.resultsTable", &v).is_err(), "{v}");
+        }
+        assert!(tables(&s).is_empty());
+    }
+}
