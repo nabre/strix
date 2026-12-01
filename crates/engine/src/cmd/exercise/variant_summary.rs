@@ -652,8 +652,13 @@ mod tests {
     /// empty in its column; past the row limit the last row counts the rest.
     #[test]
     fn rows_side_by_side() {
-        let row =
-            |q: &str, value: &str, unit: &str| results_table::Row { question: q.into(), symbol: "x".into(), value: value.into(), unit: unit.into() };
+        let row = |q: &str, value: &str, unit: &str| results_table::Row {
+            question: q.into(),
+            symbol: "x".into(),
+            value: value.into(),
+            unit: unit.into(),
+            ..results_table::Row::default()
+        };
         let all = [vec![vec![row("a)", "1", "m"), row("b)", "2", "s")]], vec![vec![row("a)", "20", "cm")]]];
         let lines = merge(&all);
         assert_eq!(lines.len(), 2);

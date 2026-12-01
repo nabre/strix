@@ -224,6 +224,9 @@ pub(crate) struct Answer {
     /// Optional acceptable tolerance on a `calc` question (`"2%"`, `"0.1 cm"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerance: Option<String>,
+    /// Expected result and comparison tolerance for a calculation question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expected: Option<super::expected::Expected>,
     /// The answer space's height, centimetres.
     pub height: f32,
     /// The space is squared (graph paper) rather than blank.
@@ -249,6 +252,7 @@ impl Default for Answer {
             items: Vec::new(),
             points: None,
             tolerance: None,
+            expected: None,
             height: DEFAULT_HEIGHT_CM,
             grid: true,
             spacing: DEFAULT_SPACING_MM,
@@ -280,6 +284,7 @@ impl Answer {
             items: clip_items(self.items.iter().map(String::as_str)),
             points: self.points.filter(|_| mode != Mode::Worked).filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)),
             tolerance: (mode == Mode::Calc).then(|| super::items_ext::sanitize_tolerance(self.tolerance.as_deref())).flatten(),
+            expected: self.expected.filter(|expected| mode == Mode::Calc && expected.is_bounded()),
             height: fin(self.height, d.height).clamp(MIN_HEIGHT_CM, MAX_HEIGHT_CM),
             grid: self.grid,
             spacing: fin(self.spacing, d.spacing).clamp(1.0, 100.0),
@@ -1953,6 +1958,7 @@ fn state(s: &Session, e: usize) -> Value {
                         o.insert("result".into(), json!(calc_answers.get(&qn)));
                         o.insert("resultFormat".into(), json!(p.and_then(super::result_format::read)));
                         o.insert("tolerance".into(), json!(it.settings.tolerance));
+                        o.insert("expected".into(), json!(it.settings.expected));
                         if let Some((a, _)) = it.answer {
                             let pos = wordcraft_doc::Pos::new(StoryRef::Body, super::body_path(a), OBJ.len_utf8());
                             o.insert("workingPos".into(), json!(pos));
@@ -2059,9 +2065,22 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     let retyped = if v.get("type").is_some() { Some(retype(s, v, e)?) } else { None };
     let layout = scan(s);
     let ex = layout.exercises.get(e).ok_or_else(|| CmdError::Params("no such exercise".into()))?;
-    let changes = ["points", "height", "grid", "spacing", "gridStyle", "gridColor", "correct", "tolerance", "shuffleChoices", "rationales", "items"]
-        .iter()
-        .any(|k| v.get(*k).is_some());
+    let changes = [
+        "points",
+        "height",
+        "grid",
+        "spacing",
+        "gridStyle",
+        "gridColor",
+        "correct",
+        "tolerance",
+        "expected",
+        "shuffleChoices",
+        "rationales",
+        "items",
+    ]
+    .iter()
+    .any(|k| v.get(*k).is_some());
     if !changes && v.get("resultFormat").is_none() {
         return Ok(state(s, e));
     }
@@ -2074,6 +2093,15 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     };
     let it = its.get(q).ok_or_else(|| CmdError::Params("no such question".into()))?;
     let format = v.get("resultFormat").map(super::result_format::parse).transpose()?;
+    let expected = v.get("expected").map(super::expected::Expected::parse).transpose()?;
+    if let Some(expected) = &expected {
+        if it.settings.mode != Mode::Calc {
+            return Err(CmdError::Params("expected needs a calculation question".into()));
+        }
+        if let Some(expected) = expected {
+            expected.validate(s, ex, e, u32::try_from(q + 1).unwrap_or(u32::MAX))?;
+        }
+    }
     if format.is_some() && (it.answer.is_some() && it.settings.mode != Mode::Calc || ex.no_questions) {
         return Err(CmdError::Disabled("result format needs a problem question or a calculation question".into()));
     }
@@ -2117,6 +2145,9 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     };
     let mut set = it.settings.clone();
     apply_settings(&mut set, v);
+    if let Some(expected) = expected {
+        set.expected = expected;
+    }
     let set = set.sanitized();
     let block = s.doc.body.get_mut(a).ok_or_else(|| CmdError::Failed("answer vanished".into()))?;
     let Block::Para(p) = Arc::make_mut(block) else { return Err(CmdError::Failed("answer vanished".into())) };
