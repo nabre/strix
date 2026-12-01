@@ -1,6 +1,6 @@
 # Live calculations with units
 
-> **Status:** stages 1–5 done (worksheet with one `=`, symbolic linear/quadratic/`abs` solving and dimensional numeric fallback, Σ/∏, vectors, calculated tables with their own contextual tab, lab statistics and linear regression, number format, working units, checks, `°C`/`°F`, user functions, derivatives and integrals, the Equation tab's structures, Variables pane with unit converter, systems of equations across regions) · **Last updated:** 2026-11-30 · **Change:** systems of equations across regions: equations with several unknowns wait until the equations that follow complete their system, then are solved together (see *Systems of equations*); before that, docs brought up to date (the Math tab's groups, Rounding under Number Display, the Total Row's places, the stages); before that, fixes from a review for bugs (a chosen decimal separator is kept with the document; the calculated-table commands are disabled where tables are never calculated); before that, the structures of the Equation tab read as calculations (bars, determinants, floor and ceiling, roots with a degree, logarithms with a base, limits, cases, reciprocal functions); before that, binomial coefficients written `(n¦k)`, the closed form of a binomial sum (`∑_(k=0)^n▒(n¦k)·x^k·a^(n−k) = (x + a)^n`) and improper integrals (`∫_(−∞)^∞ e^(−x²) dx`); before that, derivatives `f′(a)` and definite integrals `∫_a^b f(x) dx`; before that, unknown alone on the right solved, inverse trigonometric functions in every written form, exercise data shown as values; before that, Phase 2 math engine & Variables pane (`M4`–`M6`): full SI prefix table (`P`, `T`, `da`, `d`, `p`, `f`) and electromagnetism/photometry/chemistry/topography units; STEM functions (`cbrt`, `root`, `log2`, 2-arg `log`, `atan2`, hyperbolic, `sign`, `mod`), combinatorics (`gcd`/`mcd`, `lcm`/`mcm`, `fact`/`n!`, `binom`) and lab statistics (`median`, `var`, `varp`, `stdev`/`std`, `stdevp`, `slope`, `intercept`, `r2`) plus full Unicode superscripts; symbolic degree 1–2 polynomial solver with dimensional Δ check, domain constraints (`t > 0`) and `|u(x)| = c` branching, algebraic dimension inference in numeric fallback, and the **Variables** pane (`view.variablesPane`, Math › Calculation › Variables)
+> **Status:** stages 1–5 done (worksheet with one `=`, symbolic linear/quadratic/`abs` solving and dimensional numeric fallback, Σ/∏, vectors, matrix arithmetic, calculated tables with their own contextual tab, lab statistics and linear regression, number format, working units, checks, `°C`/`°F`, user functions, derivatives and integrals, the Equation tab's structures, Variables pane with unit converter, systems of equations across regions) · **Last updated:** 2026-12-01 · **Change:** matrix arithmetic (see *Structures of the Equation tab*). Before that, systems of equations across regions: equations with several unknowns wait until the equations that follow complete their system, then are solved together (see *Systems of equations*); before that, docs brought up to date (the Math tab's groups, Rounding under Number Display, the Total Row's places, the stages); before that, fixes from a review for bugs (a chosen decimal separator is kept with the document; the calculated-table commands are disabled where tables are never calculated); before that, the structures of the Equation tab read as calculations (bars, determinants, floor and ceiling, roots with a degree, logarithms with a base, limits, cases, reciprocal functions); before that, binomial coefficients written `(n¦k)`, the closed form of a binomial sum (`∑_(k=0)^n▒(n¦k)·x^k·a^(n−k) = (x + a)^n`) and improper integrals (`∫_(−∞)^∞ e^(−x²) dx`); before that, derivatives `f′(a)` and definite integrals `∫_a^b f(x) dx`; before that, unknown alone on the right solved, inverse trigonometric functions in every written form, exercise data shown as values; before that, Phase 2 math engine & Variables pane (`M4`–`M6`): full SI prefix table (`P`, `T`, `da`, `d`, `p`, `f`) and electromagnetism/photometry/chemistry/topography units; STEM functions (`cbrt`, `root`, `log2`, 2-arg `log`, `atan2`, hyperbolic, `sign`, `mod`), combinatorics (`gcd`/`mcd`, `lcm`/`mcm`, `fact`/`n!`, `binom`) and lab statistics (`median`, `var`, `varp`, `stdev`/`std`, `stdevp`, `slope`, `intercept`, `r2`) plus full Unicode superscripts; symbolic degree 1–2 polynomial solver with dimensional Δ check, domain constraints (`t > 0`) and `|u(x)| = c` branching, algebraic dimension inference in numeric fallback, and the **Variables** pane (`view.variablesPane`, Math › Calculation › Variables)
 
 Strix documents hold live engineering calculations, in the spirit of SMath Studio and Mathcad:
 you write parameters with units, Strix remembers them, and later equations reuse them, solve
@@ -58,7 +58,7 @@ system keeps the values its parameters had where it was written (see *Systems of
 | `x + y = 10 m`, later `x − y = 2 m` | `x`, `y` | a **system**: the first waits, the second completes it and both are defined | `x − y = 2 m ⇒ x = 6 m; y = 4 m` |
 | `E = mc²` | `E`, `mc` | more than one unknown and nothing completes its system: an ordinary equation | as typed (reported) |
 
-- A number (or a vector) after `=` with every name before it known is a result to refresh:
+- A number, vector or matrix after `=` with every name before it known is a result to refresh:
   `M = 99 kN·m` becomes `M = 30.375 kN·m`. Units alone after `=` ask for a display unit.
 - `:=` still defines (and redefines) explicitly: `x := 2 m`.
 - **A definition worked out at once**: `A = 3 m · 5 m =` (or `A := …`) defines `A` and writes
@@ -572,11 +572,24 @@ notation, in `crates/engine/tests/gallery_calculations.rs`):
   unit (`t→0 s^+`). **Its limits**: an error at one of the samples
   (a pole exactly there) fails the limit, and a function that varies on a scale much smaller
   than 1 SI unit is sampled too coarsely.
-- **Matrices**: `■(a&b@c&d)`. One row or one column is a vector (`■(6@3@2) = [6; 3; 2]`); any
-  other is only read between the bars of a determinant, `|■(1&2@3&4)| = -2` (or `det(■(…))`),
-  up to 8 × 8, the cells of one kind and the result that kind to the matrix's order
-  (`6 m²`). Whole cells give a whole determinant; any others keep their value however small
-  (cells in µm). A cell with an uncertainty is an error (use `val()`).
+- **Matrices** use `&` between cells and `@` between rows. Define `A = ■(1&2@3&4)`
+  and `B = ■(5&6@7&8)`. Then `A + B = ■(6&8@10&12)` and `A·B = ■(19&22@43&50)`.
+  Addition and subtraction require the same shape and dimension. In a matrix product, the
+  number of left columns must match the number of right rows. A scalar can multiply a matrix
+  on either side, and a matrix can be divided by a nonzero scalar (`A/2`), which also supports
+  trailing units with a denominator such as `K = ■(2&-1@-1&2) kN/m` or `R = ■(1&0@0&1) 1/m`.
+  A matrix times a vector returns a vector (`F = ■(1&2@3&4) kN`, `F·[2; 3] = [8; 18] kN`).
+  Products and quotients combine the operands' units.
+- `A^T = ■(1&3@2&4)` swaps rows and columns and keeps their unit; `^T` also works inside
+  compound expressions (`C = A^T·B`, `(A·B)^T`) and stays `^T` in steps even when a parameter
+  `T` is defined. `A^(-1)` inverts a nonsingular square matrix and gives its reciprocal unit
+  (`A^(-1)·b` solves `A·x = b`). `det(A)`, `det(■(…))` and `|■(1&2@3&4)|` give the
+  determinant. Its unit is the matrix unit raised to the number of rows. Whole cells give a
+  whole determinant. Other cells keep their scale, including cells in µm.
+- A matrix has at most 8 × 8 cells of one dimension. A literal with one row or one column
+  continues to read as a vector (`■(6@3@2) = [6; 3; 2]`). Use `val()` on an uncertain
+  entry or operand to keep just its nominal value before matrix arithmetic. A vector on the
+  left (`v·A`) and determinant bars on a matrix name (`|A|`; use `det(A)`) are not supported.
 - **Cases**: `{█(−x,&x<0@x,&x≥0)┤`, each value followed by its condition (`<  ≤  >  ≥  =  ≠`,
   several at once as in `0≤x≤2`, or `otherwise`); the first case whose condition holds is the
   value, and the others are not evaluated, so a case may be undefined where it does not apply.
@@ -939,9 +952,8 @@ none of them.
 2. **One `=`**: unknown detection, symbolic isolation, degree 1–2 polynomial and `abs` solving,
    numeric roots with dimensional inference, checks and comparisons, working units, number format,
    unit hints, `°C`/`°F`, Variables pane and unit converter. *Done.*
-3. **Ranges, vectors, `Σ`/`∏`, user functions `f(x) = …`, lab statistics and regression,
-   derivatives and integrals, the Equation tab's structures.** *Done.* Still to do: matrix
-   arithmetic (a matrix is read only as a vector or inside a determinant).
+3. **Ranges, vectors and matrices, `Σ`/`∏`, user functions `f(x) = …`, lab statistics and
+   regression, derivatives and integrals, the Equation tab's structures.** *Done.*
 4. **Calculated tables.** *Done.*
 5. Solution steps (each isolation step, substitution, result; numeric solves marked) and the
    result layout (inline or line by line), systems of equations across regions (pending
@@ -949,6 +961,7 @@ none of them.
 
 ## Revision history
 
+- 2026-12-01: matrices are worksheet values with units and grid-shaped results. Added addition, subtraction, scalar multiplication and division (including units with denominators), matrix and matrix-vector products, transposition (also in compound expressions and steps) and inversion. Determinants also accept named matrices.
 - 2026-12-01: put right in the fifth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain a slope that goes to zero counts as zero, so an equation flat there (`sqrt(x − 1)·(x + y − 2.1) = 0` beside `x + y = 2.1`) pins nothing down and the family defines nothing.
 - 2026-11-30: put right in the fourth review of pull request 144 (`crates/calc/src/system.rs`): at the edge of an equation's domain the rank is read from the side where the equations are defined, so a unique root there (`sqrt(x − 1) + y = 1.1`, `x + y = 2.1; x < 1.5`) is kept and a family (`x + y = 2.1`, `sqrt(x + y − 2.1) = 0`) still defines nothing.
 - 2026-11-30: put right in the third review of pull request 144 (`crates/calc/src/system.rs`): an equation of one unknown joining a system already at the limit is too large with it (it was solved alone, and a function whose calls multiply exhausted the memory there); a solution at the edge of an equation's domain is not taken for pinned down; a constant (`π`) is a datum; an element read by its subscript keeps its value when a parameter of its name comes later; a sum's variable wins over a parameter of its name the equation captured; a sum's variable renamed for an argument takes a name the operand doesn't use, and a parameter spelled like an element is not renamed with it; a regular root close to singular is kept, judged on the error of the derivatives' estimate and the Newton step still to take; relations of names alone give their places on a full waiting list to equations with data.

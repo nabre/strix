@@ -6,7 +6,7 @@ use crate::CalcError;
 use crate::limits::From;
 use crate::parser::{Expr, Func, Nary};
 use crate::quantity::{Quantity, finite};
-use crate::structures::{LIMIT_LEFT, LIMIT_RIGHT, MAX_MATRIX};
+use crate::structures::{LIMIT_LEFT, LIMIT_RIGHT};
 
 /// Functions that choose which of their arguments to evaluate, or read them as a grid.
 pub(super) fn is_lazy(func: Func) -> bool {
@@ -27,9 +27,7 @@ impl Ctx<'_> {
                 }
                 Err(CalcError::Structure("none of the cases applies to this value"))
             }
-            Func::Matrix => {
-                Err(CalcError::Structure("a matrix is not calculated: only its determinant (between bars) or one row or column (a vector)"))
-            }
+            Func::Matrix => Ok(Value::Matrix(self.matrix(args)?)),
             Func::Det => self.determinant(args),
             _ => {
                 let holds = self.holds_call(func, args)?;
@@ -72,74 +70,17 @@ impl Ctx<'_> {
         })
     }
 
-    /// `|■(a&b@c&d)|`: `args` is the number of columns, then the cells row by row (or one
-    /// matrix, from `det(■(…))`). The cells are of one kind; the result is that kind to the
-    /// matrix's order.
+    /// Bars around a literal pass its encoded grid; `det(A)` evaluates its one argument.
     fn determinant(&mut self, args: &[Expr]) -> Result<Value, CalcError> {
-        const SQUARE: CalcError = CalcError::Structure("a determinant takes a square matrix, as many rows as columns");
-        let args = match args {
-            [Expr::Call(Func::Matrix, cells)] => cells.as_slice(),
-            [_] => return Err(SQUARE),
-            other => other,
+        let matrix = match args {
+            [expr] => match self.eval(expr)? {
+                Value::Matrix(matrix) => matrix,
+                _ => return Err(CalcError::Structure("a determinant takes a square matrix, as many rows as columns")),
+            },
+            cells => self.matrix(cells)?,
         };
-        let Some((Expr::Num(columns), cells)) = args.split_first() else {
-            return Err(SQUARE);
-        };
-        let n = *columns as usize;
-        if n == 0 || n > MAX_MATRIX || cells.len() != n.saturating_mul(n) {
-            return Err(SQUARE);
-        }
-        let mut m: Vec<f64> = Vec::with_capacity(cells.len());
-        let mut first: Option<Quantity> = None;
-        for cell in cells {
-            let q = self.eval(cell)?.expect_scalar()?;
-            if q.unc.is_some() {
-                return Err(domain("uncertainty propagation: unsupported function; use val() explicitly"));
-            }
-            match first {
-                None => first = Some(q),
-                Some(p) => p.same_dim(q, "add")?,
-            }
-            m.push(q.value);
-        }
-        let whole = m.iter().all(|v| v.fract() == 0.0);
-        let mut dim = crate::quantity::Dim::NONE;
-        for _ in 0..n {
-            dim = dim.try_mul(first.map(|q| q.dim).unwrap_or_default())?;
-        }
-        // Gaussian elimination with partial pivoting.
-        let at = |m: &[f64], r: usize, c: usize| m.get(r * n + c).copied().unwrap_or(0.0);
-        let mut det = 1.0f64;
-        for col in 0..n {
-            let pivot = (col..n).max_by(|&a, &b| at(&m, a, col).abs().total_cmp(&at(&m, b, col).abs())).unwrap_or(col);
-            if at(&m, pivot, col) == 0.0 {
-                return Ok(Quantity::new(0.0, dim).into());
-            }
-            if pivot != col {
-                for c in 0..n {
-                    m.swap(pivot * n + c, col * n + c);
-                }
-                det = -det;
-            }
-            let p = at(&m, col, col);
-            det *= p;
-            for r in (col + 1)..n {
-                let factor = at(&m, r, col) / p;
-                for c in col..n {
-                    let v = at(&m, r, c) - factor * at(&m, col, c);
-                    if let Some(slot) = m.get_mut(r * n + c) {
-                        *slot = v;
-                    }
-                }
-            }
-        }
-        // Whole cells give a whole determinant: drop the elimination's last bits. Any other
-        // keeps its value however small it is (cells in micrometres are 10⁻⁶ in SI).
-        let rounded = det.round();
-        if whole && (det - rounded).abs() <= 1e-9 * det.abs().max(1.0) {
-            det = rounded;
-        }
-        Ok(Quantity::new(finite(det)?, dim).into())
+        self.charge(matrix.rows() * matrix.values().len())?;
+        Ok(matrix.determinant()?.into())
     }
 
     /// A name that is not defined, read as an element of a vector by its subscript: `x_i` is

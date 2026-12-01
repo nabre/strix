@@ -1568,7 +1568,7 @@ impl Drawing {
                     NumKind::Length => (v * to_drawing).clamp(-MAX_COORD, MAX_COORD),
                     NumKind::Angle => v,
                 }),
-                Value::Vector(_) => Err("a coordinate is one value, not a vector".to_string()),
+                Value::Vector(_) | Value::Matrix(_) => Err("a coordinate is one value, not a vector".to_string()),
             });
             match value {
                 Ok(v) => {
