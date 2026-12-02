@@ -942,7 +942,7 @@ impl Structure {
             }
             let value = result.map_err(|e| e.to_string()).and_then(|v| match v {
                 Value::Scalar(q) => convert(q, kind, lu, fu),
-                Value::Vector(_) => Err("a number of the structure is one value, not a vector".to_string()),
+                Value::Vector(_) | Value::Matrix(_) => Err("a number of the structure is one value, not a vector".to_string()),
             });
             match value {
                 Ok(v) if v.is_finite() => num.value = v.clamp(-MAX_COORD, MAX_COORD),

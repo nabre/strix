@@ -273,7 +273,10 @@ pub(crate) fn show(ed: &mut CadEditor, ui: &mut Ui) -> Option<Drawing> {
     let mut out = None;
     let mut typing = false;
     egui::ScrollArea::vertical().id_salt("cad_properties").auto_shrink([false, false]).show(ui, |ui| {
-        if ed.selection.is_empty() {
+        let constraint = ed.constraint.selected.clone().filter(|id| ed.selection.is_empty() && ed.drawing.constraints.iter().any(|c| c.id == *id));
+        if let Some(id) = constraint {
+            constraint_props(ed, ui, &id, &mut typing);
+        } else if ed.selection.is_empty() {
             ui.label(RichText::new(tl!("No selection: click objects, or drag a window")).weak());
             let d = &ed.drawing;
             let mut input_unit: Option<&str> = None;
@@ -604,6 +607,100 @@ fn objects(ed: &mut CadEditor, ui: &mut Ui, typing: &mut bool) -> Option<Drawing
         ui.label(RichText::new(crate::i18n::fmt(tl!("Lengths in {unit} (or with their own unit: 2.5m, 30cm)"), &[("unit", unit)])).weak().small());
     }
     changed.then_some(d)
+}
+
+/// The selected constraint (its symbol picked on the sheet): its type, the geometry it holds,
+/// whether it is met, a driving dimension's value (a number or a parameter of the calculations,
+/// the `{x}` menu writes one in) and Delete. A change is asked of the editor, which runs it
+/// through `cad.setConstraint` or `cad.unconstrain` after the frame.
+fn constraint_props(ed: &mut CadEditor, ui: &mut Ui, id: &str, typing: &mut bool) {
+    use crate::cad_editor::constraints::{Make, Request, ref_label, value_param, value_text};
+    let Some(c) = ed.drawing.constraints.iter().find(|c| c.id == id).cloned() else { return };
+    let make = Make::of(&c.kind);
+    let check = ed.constraint.check().cloned().unwrap_or_default();
+    let met = !check.unsatisfied.contains(&c.id) && !check.unchecked.contains(&c.id);
+    ui.label(RichText::new(format!("{} · {}", tl!("Constraint"), c.id)).strong());
+    let mut request = None;
+    crate::rtl::grid(ui, egui::Grid::new("cad_constraint").num_columns(3).spacing(vec2(6.0, 4.0)), |ui| {
+        ui.label(tl!("Type"));
+        ui.horizontal(|ui| {
+            let t = crate::theme::Tokens::get(ui.ctx());
+            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+            crate::icons::paint(ui.painter(), r, make.icon(), t.icon, t.accent);
+            ui.label(tl!(make.label()));
+        });
+        ui.label("");
+        ui.end_row();
+        ui.label(tl!("Geometry"));
+        let held: Vec<String> = c.on.iter().map(|r| ref_label(&ed.drawing, r)).collect();
+        ui.label(held.join(", "));
+        ui.label("");
+        ui.end_row();
+        ui.label(tl!("State"));
+        if met {
+            ui.label(RichText::new(tl!("Met")).color(Color32::from_rgb(0x15, 0x80, 0x3D)));
+        } else {
+            ui.label(RichText::new(tl!("Not met")).color(ui.visuals().error_fg_color));
+        }
+        ui.label("");
+        ui.end_row();
+        if let Some(v) = c.kind.value() {
+            ui.label(tl!("Value"));
+            // What was typed (an expression as such, a length in the input unit).
+            let shown = match &v.expr {
+                Some(e) => e.clone(),
+                None if make == Make::Angle => format!("{}", (v.value * 1e6).round() / 1e6),
+                None => format!("{}", (strix_cad::Units::of(&ed.drawing).shown(v.value) * 1e6).round() / 1e6),
+            };
+            let typed = text_field(ui, ui.scope_id().with(("cad_constraint_value", &c.id)), &shown, 120.0, typing);
+            ui.horizontal(|ui| {
+                let unit = if make == Make::Angle { "°" } else { strix_cad::Units::of(&ed.drawing).input.symbol() };
+                ui.label(RichText::new(tl!(unit)).weak());
+                if let Some(name) = value_parameter_menu(ui, &ed.names) {
+                    request = Some(name);
+                }
+            });
+            ui.end_row();
+            if v.expr.is_some() {
+                ui.label("");
+                ui.label(RichText::new(value_text(&ed.drawing, make, v)).weak());
+                ui.label("");
+                ui.end_row();
+            }
+            if let Some(t) = typed.or(request.take()) {
+                match value_param(&ed.drawing, make, &t) {
+                    Ok(value) => ed.constraint.request = Some(Request::Set { id: c.id.clone(), value }),
+                    Err(e) => ed.message = e,
+                }
+            }
+        }
+    });
+    ui.add_space(4.0);
+    if ui.button(tl!("Delete constraint")).on_hover_text(tl!("Remove the constraint (Del); the geometry stays where it is")).clicked() {
+        ed.constraint.selected = None;
+        ed.constraint.request = Some(Request::Remove { id: c.id.clone() });
+    }
+    ui.label(RichText::new(tl!("A value takes a number or a parameter of the calculations (L, b/2)")).weak().small());
+}
+
+/// The `{x}` button beside a driving dimension's value: the calculations' parameters defined
+/// before the drawing, one picked becomes the value.
+fn value_parameter_menu(ui: &mut Ui, names: &[String]) -> Option<String> {
+    let mut piece = None;
+    ui.menu_button("{x}", |ui| {
+        if names.is_empty() {
+            ui.label(RichText::new(tl!("No parameters are defined before the drawing")).weak());
+        }
+        for n in names.iter().take(200) {
+            if ui.button(n.as_str()).clicked() {
+                piece = Some(n.clone());
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text(tl!("Drive the value by a parameter of the calculations"));
+    piece
 }
 
 /// The button beside an annotation's text (a dimension's, level's, angle's or a text's) that

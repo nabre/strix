@@ -1,6 +1,6 @@
 # CAD drawings
 
-> **Status:** stages 1–4 done (model, parametric coordinates, rendering, point entry; drawings in the document, saved, redrawn with the calculations, kept through Word; the editor with its draw, modify, dimension, hatch, block and underlay tools); constraints next · **Last updated:** 2026-11-17 · **Change:** docs brought up to date (stages, the editor's tabs and groups, Move, Copy, Scale, Rotate and Mirror previews); previously: the underlay printed with a drawing counts in its fitted scale, its picture and Zoom Fit, and shows its source's parameters' values and settings; the underlay's layers and all its styles (its Standard dimension style too) nested under the source's name, its layers not printed with an underlay that is not, removed only when empty; length parameters in dimension texts written as the dimension style writes sizes, a `{x}` button beside annotation texts; the Dimension line object snap; a right angle picked anywhere in its square; the style windows keep the keyboard and line up; previously: every length shown and typed in the input unit (the Properties pane's fields, `ui.cadProps`, status line, dimension overlay, block size), the drawing's unit no longer shown; previously: the rectangular array from a base point to an end point (fit, exact spacing, spread), arrays one object (a group, Explode ungroups); previously: texts picked in their box with corner grips, arrowheads picked inside, a hatch's boundary grips; previously: drawing names (slugs, `cad.name`) shown in the underlay list; Arc ways (3 points; centre, start, end; start, centre, end; start, end, radius) on an Arc split button; Polyline on the Line split button, Text only in its own group; drawings are drawn in millimetres (one in cm or m converted in the editor and saved so with the first edit, `Drawing::to_mm`, its expressions kept by `exprUnit`), the Units group only has the input unit; the status line's Snap arrow (object snaps menu, all on or off) in place of the nine object snap icons; scale and name editable in the Properties pane; a new Offset icon; previously: underlays (another drawing of the document under this one, to trace over) and inherited layers and styles; style windows (Dimension, Level, Text Style); units shown in dimension and level texts; dimension and level texts moved with a grip (`textShift`); slope ticks (barbette) and Flip Side for strips; a drawing knows the space where it sits; scales typed by hand; object snaps, Snap, Grid, Ortho and Zoom Fit in the status line (no CAD View tab); Match large beside the Layer Manager, Explode/Join one split button, no Undo/Redo in the ribbon; the document's panes hidden while editing; Grid off by default; previously: named text and dimension styles
+> **Status:** stages 1–4 done (model, parametric coordinates, rendering, point entry; drawings in the document, saved, redrawn with the calculations, kept through Word; the editor with its draw, modify, dimension, hatch, block and underlay tools); constraints and driving dimensions with their editor tools · **Last updated:** 2026-12-01 · **Change:** constraints in the editor (CAD Annotate › Constraints, symbols, Properties, status line); previously: docs brought up to date (stages, the editor's tabs and groups, Move, Copy, Scale, Rotate and Mirror previews); previously: the underlay printed with a drawing counts in its fitted scale, its picture and Zoom Fit, and shows its source's parameters' values and settings; the underlay's layers and all its styles (its Standard dimension style too) nested under the source's name, its layers not printed with an underlay that is not, removed only when empty; length parameters in dimension texts written as the dimension style writes sizes, a `{x}` button beside annotation texts; the Dimension line object snap; a right angle picked anywhere in its square; the style windows keep the keyboard and line up; previously: every length shown and typed in the input unit (the Properties pane's fields, `ui.cadProps`, status line, dimension overlay, block size), the drawing's unit no longer shown; previously: the rectangular array from a base point to an end point (fit, exact spacing, spread), arrays one object (a group, Explode ungroups); previously: texts picked in their box with corner grips, arrowheads picked inside, a hatch's boundary grips; previously: drawing names (slugs, `cad.name`) shown in the underlay list; Arc ways (3 points; centre, start, end; start, centre, end; start, end, radius) on an Arc split button; Polyline on the Line split button, Text only in its own group; drawings are drawn in millimetres (one in cm or m converted in the editor and saved so with the first edit, `Drawing::to_mm`, its expressions kept by `exprUnit`), the Units group only has the input unit; the status line's Snap arrow (object snaps menu, all on or off) in place of the nine object snap icons; scale and name editable in the Properties pane; a new Offset icon; previously: underlays (another drawing of the document under this one, to trace over) and inherited layers and styles; style windows (Dimension, Level, Text Style); units shown in dimension and level texts; dimension and level texts moved with a grip (`textShift`); slope ticks (barbette) and Flip Side for strips; a drawing knows the space where it sits; scales typed by hand; object snaps, Snap, Grid, Ortho and Zoom Fit in the status line (no CAD View tab); Match large beside the Layer Manager, Explode/Join one split button, no Undo/Redo in the ribbon; the document's panes hidden while editing; Grid off by default; previously: named text and dimension styles
 
 Strix documents hold technical drawings whose sizes follow the document's calculations: a beam
 drawn `L` long redraws when `L` changes, and its dimension shows `L = 4.5 m`. This is a Strix
@@ -309,6 +309,54 @@ returned for a rejected addition names only the attempted constraint. Invalid pa
 a parameter error, including a new driving expression that cannot be evaluated. The command
 reports check the resolved geometry and include conflicts reported during resolution.
 `iterations` is zero for these checks.
+
+### Constraints in the editor (`crates/ui-egui/src/cad_editor/constraints.rs`)
+
+The teacher constrains a drawing with the mouse in **CAD Annotate › Constraints**: Horizontal,
+Vertical, Coincident, Parallel, Perpendicular, Tangent, Equal, Fix, the driving dimensions
+Distance, Radius and Angle, and **Show Constraints** (the symbols on or off). The tools are also
+`ui.cadTool` names and commands typed at the command line, the constraint types themselves
+(`horizontal`, `vertical`, `parallel`, `perpendicular`, `coincident`, `tangent`, `equal`,
+`fixed` or `fix`, `distance`, `radius`, `angle`).
+
+- **Picking.** Each click picks the geometry the constraint takes next (the contract's table
+  above): a point (a line's or arc's end, a centre, a polyline vertex, a point) when one is
+  within the pick box, else the nearest line (a polyline's segment) or circle/arc; Fix also takes
+  any other object whole. Already picked references are skipped, so two clicks at a joint can
+  pick the overlapping ends of two lines for Coincident. The preview highlights the next pick,
+  and the prompt says what is wanted. The constraint is added when the picks are complete
+  (a line alone for Horizontal or two points for Horizontal by points). Distance and Angle
+  take a line alone with Enter (its length or its angle from the x axis), or a second pick. The tool stays on for the
+  next constraint; Esc drops the picks, then ends it.
+- **Driving values.** Once a driving dimension's geometry is picked, the command line asks for
+  its value: a number (a length in the input unit, or with its own unit such as `2.5m`; an angle
+  in degrees) or a parameter of the calculations defined before the drawing (`L`, `b/2`; `{L}`
+  is read as `L`). Enter alone keeps the value measured now, which the prompt shows. Constraint
+  edits preserve the drawing's saved unit, including centimetres and metres.
+- **Symbols.** Every constraint shows a symbol beside its geometry (a driving dimension with its
+  value, `L = 100`; a distance between two points with a dashed line between them): blue when
+  met, red when not, in the accent colour when selected, stacked side by side when several
+  hold the same thing. They are the editor's own: the page, the PDF and the picture's SVG draw
+  only the drawing's primitives.
+- **Selecting.** A click on a symbol (at the idle prompt) selects the constraint and lights its
+  geometry; Delete (or `ui.cadDelete`) removes it, one Undo step that Undo brings back. The
+  Properties pane shows its type, the geometry it holds, whether it is met and, for a driving
+  dimension, its value: typed (a number or a parameter) or picked from the `{x}` menu of the
+  calculations' parameters, the geometry follows. Clicking the sheet or a symbol also applies
+  the value being edited. **Delete constraint** removes it there too.
+- **Status line.** With constraints, the status line says *Constraints: solved (n)*, or names
+  those not met (*Constraints not met: c2 Vertical*). A constraint the drawing can't take
+  (in conflict with others) is not added and nothing moves; the status line and the prompt
+  name the constraints in conflict, the refused one included. An edit or Undo that changes the
+  drawing clears a refusal for the previous version.
+- **Commands.** The editor never solves: each change runs `cad.constrain`, `cad.setConstraint`
+  or `cad.unconstrain` (one Undo step each), and the state comes from `cad.constraints`.
+  `ui.cadConstraint` drives the rest for scripts: `{"select": id | null}` (as a click on the
+  symbol), `{"show": bool}`, `{"delete": true}` (the selected one); it returns
+  `{"selected", "show", "status"}` (the status line's words).
+
+The editor screenshot shows the Constraints group, a selected driving Distance and its
+Properties pane, and nine solved constraints. [Screenshot from `ui_shot`](https://github.com/user-attachments/assets/c0c97718-dabc-4746-90cc-09044b1d4ec1)
 
 ## Precision: the geometry kernel (`crates/cad/src/kernel.rs`)
 
@@ -823,17 +871,21 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
    `line_tan_tan`), with the next result previewed as the pointer moves.
    **Draw order** (`ui.cadOrder`, Modify › Bring to Front / Send to Back): the order of the objects
    in the JSON is the order they are drawn in; the selection follows the objects.
-   Still to do: constraints, joining arcs and polylines in fillets.
+   Still to do: joining arcs and polylines in fillets.
 4. Edit commands: move, copy, mirror, offset, trim, extend, fillet, join, explode, match
    properties; hatch (by point); angular dimensions, rows and chains. *Done* (described under
    stage 3).
 5. Driving dimensions and geometric constraints bound to parameters (solver). *Model and solver
    done (crate)*: `Drawing::constraints`, `solve_constraints`, called by `resolve` (see
    **Constraints and driving dimensions**). The [constraint commands](#constraint-commands)
-   edit and check constraints on the selected drawing. Still to do: the editor's tools and symbols.
+   edit and check constraints on the selected drawing. *Editor done*: the Constraints group's
+   tools, symbols, selection, Properties and status line
+   ([Constraints in the editor](#constraints-in-the-editor-cratesui-eguisrccad_editorconstraintsrs)).
+   Still to do: constraints deduced while drawing (auto-constrain).
 
 ## Revision history
 
+- 2026-12-01: constraints in the editor: CAD Annotate › Constraints (the geometric constraints, Distance, Radius, Angle with a number or a parameter, Show Constraints), symbols beside the geometry (editor only), a constraint selected by its symbol (Delete, the Properties pane's value and `{x}` menu), the status line naming the constraints not met or in conflict; `ui.cadConstraint`.
 - 2026-11-30: constraints after the sixth review: `Drawing::save_json` refuses a drawing past the size limit (`check_saved_size` gone); a drawing without constraints reads as before; a point on a line of no length is never met; a failed solve reports both constraints of a conflict; `redundant` only for what is shown implied, the first-order dependency apart in `SolveReport::dependent`.
 - 2026-11-30: constraints after the fifth review: the size limit holds for the saved form (`from_json` refuses a drawing that would save past it; `check_saved_size`).
 - 2026-11-30: constraints after the fourth review: parts written in the explicit form too (`=id.part`, the id escaped), so no reference changes target once read; a reference starting with `=` is always explicit.

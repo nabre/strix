@@ -67,7 +67,7 @@ fn unique_part(part: String, used: &mut Vec<String>) -> String {
     out
 }
 
-fn collect_variant_names(s: &Session) -> Vec<String> {
+pub(super) fn collect_variant_names(s: &Session) -> Vec<String> {
     let layout = scan(s);
     let max_v = layout.exercises.iter().map(|e| e.data.variants.len()).max().unwrap_or(0);
     if max_v == 0 {
@@ -85,7 +85,7 @@ fn collect_variant_names(s: &Session) -> Vec<String> {
         .collect()
 }
 
-fn apply_variant_to_session(sess: &mut Session, vi: usize) {
+pub(super) fn apply_variant_to_session(sess: &mut Session, vi: usize) {
     let layout = scan(sess);
     for (ei, ex) in layout.exercises.iter().enumerate() {
         if !ex.data.variants.is_empty() {
@@ -134,6 +134,7 @@ fn collect_synoptic_column(sess: &Session) -> Vec<(String, String)> {
                         })
                     }
                     Mode::Drawing => "[CAD]".to_string(),
+                    Mode::Ordering => super::stem_items::ordering::summary(&it.settings.items, &ex.data, e_idx, q_idx).unwrap_or_else(|| "—".into()),
                     Mode::Open | Mode::Worked | Mode::Cloze | Mode::Matching => {
                         let snippet = it
                             .answer
@@ -239,6 +240,49 @@ fn append_synoptic_table(teacher: &mut Session, variant_names: &[String], per_va
     teacher.touch();
 }
 
+/// A student's copy of `s` in variant `vi` (`dsa`: with the DSA adaptations), solutions and
+/// results hidden. The summary by variant, the answers of every variant, is taken out of it
+/// whatever the document allows: hiding it goes through `exercise.show`, which Restrict Editing
+/// refuses.
+pub(super) fn student_copy(s: &Session, vi: usize, dsa: bool) -> Session {
+    let mut copy = s.fork_in_memory();
+    super::variant_summary::strip(&mut copy);
+    if dsa {
+        apply_variant_to_session(&mut copy, vi);
+        let _ = copy.run("design.dsa", &json!({"reading": true, "writing": true, "math": true}));
+    } else {
+        let _ = copy.run("design.dsa", &json!({"none": true}));
+        apply_variant_to_session(&mut copy, vi);
+    }
+    let _ = copy.run("exercise.show", &json!({"solution": false, "results": false}));
+    copy
+}
+
+/// The Multi-Variant Synoptic Table's column for variant `vi`: what a teacher's copy of `s` in that
+/// variant (no DSA, solutions and results shown) gives.
+pub(super) fn synoptic_column(s: &Session, vi: usize) -> Vec<(String, String)> {
+    let mut v_teacher = s.fork_in_memory();
+    let _ = v_teacher.run("design.dsa", &json!({"none": true}));
+    apply_variant_to_session(&mut v_teacher, vi);
+    let _ = v_teacher.run("exercise.show", &json!({"solution": true, "results": true}));
+    collect_synoptic_column(&v_teacher)
+}
+
+/// The Teacher Key's document: `s` in its first variant with solutions and results shown, a
+/// grading scale when it has none, and the Multi-Variant Synoptic Table of `synoptic_cols` last.
+pub(super) fn teacher_key(s: &Session, variant_names: &[String], synoptic_cols: &[Vec<(String, String)>]) -> Session {
+    let mut teacher = s.fork_in_memory();
+    let _ = teacher.run("design.dsa", &json!({"none": true}));
+    apply_variant_to_session(&mut teacher, 0);
+    let _ = teacher.run("exercise.show", &json!({"solution": true, "results": true}));
+    if super::grading::tables(&teacher).is_empty() {
+        teacher.sel = crate::Selection::caret(teacher.doc.end_of(StoryRef::Body));
+        let _ = teacher.run("exercise.grading", &json!({"on": true, "visibility": "teacher"}));
+    }
+    append_synoptic_table(&mut teacher, variant_names, synoptic_cols);
+    teacher
+}
+
 fn build_zip_bytes(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut buf = Cursor::new(Vec::new());
     {
@@ -281,20 +325,14 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     for (vi, v_name) in variant_names.iter().enumerate() {
         let safe_v = unique_part(sanitize_filename_part(v_name), &mut used_parts);
         // 1. Standard Student PDF (`Fila_A.pdf`).
-        let mut student = s.fork_in_memory();
-        let _ = student.run("design.dsa", &json!({"none": true}));
-        apply_variant_to_session(&mut student, vi);
-        let _ = student.run("exercise.show", &json!({"solution": false, "results": false}));
+        let student = student_copy(s, vi, false);
         let student_name = format!("{}_{safe_v}.pdf", w.pack_row_prefix);
         let student_pdf = crate::io::save_bytes(&student_name, &student.doc).map_err(CmdError::Failed)?;
         files.push((student_name, student_pdf));
 
         // 2. DSA Student PDF (`Fila_A_DSA.pdf`).
         if include_dsa {
-            let mut dsa = s.fork_in_memory();
-            apply_variant_to_session(&mut dsa, vi);
-            let _ = dsa.run("design.dsa", &json!({"reading": true, "writing": true, "math": true}));
-            let _ = dsa.run("exercise.show", &json!({"solution": false, "results": false}));
+            let dsa = student_copy(s, vi, true);
             let dsa_name = format!("{}_{safe_v}_DSA.pdf", w.pack_row_prefix);
             let dsa_pdf = crate::io::save_bytes(&dsa_name, &dsa.doc).map_err(CmdError::Failed)?;
             files.push((dsa_name, dsa_pdf));
@@ -302,24 +340,12 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
 
         // 3. Variant Teacher evaluation for the Multi-Variant Synoptic Table.
         if include_teacher {
-            let mut v_teacher = s.fork_in_memory();
-            let _ = v_teacher.run("design.dsa", &json!({"none": true}));
-            apply_variant_to_session(&mut v_teacher, vi);
-            let _ = v_teacher.run("exercise.show", &json!({"solution": true, "results": true}));
-            synoptic_cols.push(collect_synoptic_column(&v_teacher));
+            synoptic_cols.push(synoptic_column(s, vi));
         }
     }
 
     if include_teacher {
-        let mut teacher = s.fork_in_memory();
-        let _ = teacher.run("design.dsa", &json!({"none": true}));
-        apply_variant_to_session(&mut teacher, 0);
-        let _ = teacher.run("exercise.show", &json!({"solution": true, "results": true}));
-        if super::grading::tables(&teacher).is_empty() {
-            teacher.sel = crate::Selection::caret(teacher.doc.end_of(StoryRef::Body));
-            let _ = teacher.run("exercise.grading", &json!({"on": true, "visibility": "teacher"}));
-        }
-        append_synoptic_table(&mut teacher, &variant_names, &synoptic_cols);
+        let teacher = teacher_key(s, &variant_names, &synoptic_cols);
         let teacher_name = format!("{}.pdf", w.pack_teacher_name);
         let teacher_pdf = crate::io::save_bytes(&teacher_name, &teacher.doc).map_err(CmdError::Failed)?;
         files.push((teacher_name, teacher_pdf));

@@ -132,6 +132,26 @@ fn check_exercise_variants_and_choices(s: &Session, layout: &Layout, e_idx: usiz
             });
         }
         for (q_idx, it) in its.iter().enumerate() {
+            if let Some(expected) = &it.settings.expected
+                && let Some(value) = expected.value_for(v_name)
+                && let Ok(number) = u32::try_from(q_idx + 1)
+                && let Some(results) = eval.answers.get(&number)
+            {
+                let comparison = expected.comparison(value).ok();
+                for (text, actual) in results {
+                    if comparison.is_some_and(|comparison| comparison.matches(*actual)) {
+                        continue;
+                    }
+                    out.push(CheckIssue {
+                        kind: "error",
+                        code: "expected_result_mismatch",
+                        message: format!("Exercise {}, question {number} (variant {v_name}) gives {text}. Expected {value}.", e_idx + 1),
+                        exercise: Some(e_idx + 1),
+                        variant: Some(v_name.clone()),
+                        pos: body_pos(s, it.question),
+                    });
+                }
+            }
             if it.settings.mode != Mode::Choice {
                 continue;
             }
@@ -206,6 +226,8 @@ fn check_missing_solutions(s: &Session, layout: &Layout, e_idx: usize, ex: &Exer
             let Some((a, b)) = it.answer else { continue };
             let missing = match it.settings.mode {
                 Mode::Choice | Mode::Worked | Mode::Cloze | Mode::Matching => false,
+                // Nothing to put in order yet.
+                Mode::Ordering => it.settings.items.len() < 2,
                 Mode::Calc => !(a..=b).any(|i| {
                     s.doc
                         .body

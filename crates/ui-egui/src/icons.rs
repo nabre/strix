@@ -85,6 +85,7 @@ pub fn paint(p: &Painter, r: Rect, name: &str, c: Color32, accent: Color32) {
         || paint_view_and_tables(&pen, name)
         || paint_file_and_tools(&pen, name)
         || paint_structures(&pen, name)
+        || paint_constraints(&pen, name)
     {
         return;
     }
@@ -92,6 +93,97 @@ pub fn paint(p: &Painter, r: Rect, name: &str, c: Color32, accent: Color32) {
     p.rect_stroke(r.shrink(r.width() * 0.12), 3.0, Stroke::new(1.0, c), egui::StrokeKind::Middle);
     let ch = name.chars().next().map(|x| x.to_ascii_uppercase().to_string()).unwrap_or_default();
     p.text(r.center(), egui::Align2::CENTER_CENTER, ch, FontId::proportional(r.height() * 0.45), accent);
+}
+
+/// The CAD editor's constraint icons (Strix's own, drawn here): the Constraints group's tools
+/// and the symbols beside the geometry; false when `name` is not one of them.
+fn paint_constraints(pen: &Pen, name: &str) -> bool {
+    let (c, a) = (pen.c, pen.a);
+    match name {
+        // A level segment between two points, a short ground line under it.
+        "cadConHorizontal" => {
+            pen.line_c(&[(4.0, 9.0), (16.0, 9.0)], a);
+            pen.fcircle(4.0, 9.0, 1.8, c);
+            pen.fcircle(16.0, 9.0, 1.8, c);
+            pen.line_c(&[(6.0, 14.5), (14.0, 14.5)], c);
+        }
+        // A plumb segment between two points, a short wall line beside it.
+        "cadConVertical" => {
+            pen.line_c(&[(9.0, 4.0), (9.0, 16.0)], a);
+            pen.fcircle(9.0, 4.0, 1.8, c);
+            pen.fcircle(9.0, 16.0, 1.8, c);
+            pen.line_c(&[(14.5, 6.0), (14.5, 14.0)], c);
+        }
+        // Two slanted lines side by side.
+        "cadConParallel" => {
+            pen.line_c(&[(3.5, 15.0), (10.5, 4.0)], a);
+            pen.line_c(&[(9.5, 16.0), (16.5, 5.0)], a);
+        }
+        // An upright on a base, the right angle marked.
+        "cadConPerpendicular" => {
+            pen.line_c(&[(3.0, 16.0), (17.0, 16.0)], c);
+            pen.line_c(&[(9.0, 4.0), (9.0, 16.0)], a);
+            pen.line_c(&[(9.0, 12.0), (13.0, 12.0), (13.0, 16.0)], c);
+        }
+        // Two lines meeting at one point, the point filled.
+        "cadConCoincident" => {
+            pen.line_c(&[(3.0, 16.0), (10.0, 9.0)], c);
+            pen.line_c(&[(17.0, 15.0), (10.0, 9.0)], c);
+            pen.fcircle(10.0, 9.0, 2.6, a);
+        }
+        // A circle under a line touching it, the touching point filled.
+        "cadConTangent" => {
+            pen.circle(10.0, 12.0, 5.0, c);
+            pen.line_c(&[(2.5, 7.0), (17.5, 7.0)], a);
+            pen.fcircle(10.0, 7.0, 1.4, a);
+        }
+        // Two equal bars.
+        "cadConEqual" => {
+            pen.line_c(&[(4.5, 8.0), (15.5, 8.0)], a);
+            pen.line_c(&[(4.5, 12.5), (15.5, 12.5)], a);
+        }
+        // A point held on a grounded triangle (hatched ground).
+        "cadConFixed" => {
+            pen.fcircle(10.0, 5.0, 1.8, a);
+            pen.closed(&[(10.0, 6.5), (5.5, 13.0), (14.5, 13.0)], c);
+            pen.line_c(&[(3.5, 13.0), (16.5, 13.0)], c);
+            for x in [5.0, 8.5, 12.0, 15.5] {
+                pen.line_c(&[(x, 13.0), (x - 2.5, 16.5)], c);
+            }
+        }
+        // Two points and the dimension line between them.
+        "cadConDistance" => {
+            pen.fcircle(4.0, 6.0, 1.8, a);
+            pen.fcircle(16.0, 6.0, 1.8, a);
+            pen.line_c(&[(4.0, 9.0), (4.0, 16.0)], c);
+            pen.line_c(&[(16.0, 9.0), (16.0, 16.0)], c);
+            pen.line_c(&[(4.0, 13.0), (16.0, 13.0)], c);
+            pen.fill(&[(4.0, 13.0), (7.0, 11.5), (7.0, 14.5)], c);
+            pen.fill(&[(16.0, 13.0), (13.0, 11.5), (13.0, 14.5)], c);
+        }
+        // A circle and its radius from the centre.
+        "cadConRadius" => {
+            pen.circle(9.0, 11.0, 6.5, c);
+            pen.line_c(&[(9.0, 11.0), (14.0, 6.8)], a);
+            pen.fcircle(9.0, 11.0, 1.3, a);
+            pen.fill(&[(14.8, 6.2), (11.8, 7.0), (13.4, 8.9)], a);
+        }
+        // Two lines from a vertex, the arc between them.
+        "cadConAngle" => {
+            pen.line_c(&[(3.0, 16.0), (17.5, 16.0)], c);
+            pen.line_c(&[(3.0, 16.0), (13.0, 4.0)], c);
+            pen.line_c(&[(12.0, 16.0), (11.7, 13.6), (10.8, 11.5), (9.4, 9.7)], a);
+        }
+        // Show Constraints: a line with a symbol beside it.
+        "cadConShow" => {
+            pen.line_c(&[(2.5, 15.5), (12.0, 15.5)], c);
+            pen.rect(10.0, 3.5, 18.0, 11.0, a);
+            pen.line_c(&[(11.8, 6.2), (16.2, 6.2)], a);
+            pen.line_c(&[(11.8, 8.6), (16.2, 8.6)], a);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The Structures tab's icons (Strix's own); false when `name` is not one of them.

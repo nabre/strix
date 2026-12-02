@@ -44,6 +44,7 @@ pub mod data_line;
 mod delete;
 mod dsa;
 mod dsa_runs;
+mod expected;
 pub(crate) mod expr;
 mod front;
 mod go_working;
@@ -57,6 +58,7 @@ mod own_lists;
 mod pack;
 mod question_line;
 pub(crate) mod result_format;
+mod results_table;
 mod scores;
 mod series;
 mod show;
@@ -76,6 +78,7 @@ mod tests_units;
 mod title_line;
 mod total_score;
 mod true_false;
+mod variant_summary;
 mod variants_gen;
 mod word_blank;
 mod words;
@@ -215,6 +218,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("exercise.scores", "Scores Table", "Teaching › Scores", scores::command)
             .when(|s| if scan(s).exercises.is_empty() { Some("the document has no exercise") } else { None })
             .params(r#"{"on"?: bool (insert the scores table after the caret's paragraph, outside the exercises / remove it), "add"?: name | true (a criterion: two columns, one left empty and one for its points), "remove"?: n, "rename"?: n, "name"?: text, "exercise"?: n, "criterion"?: n, "points"?: number | null} → {"on", "criteria": [name], "points": [[number | null]] (per exercise, per criterion), "exercises"}; the rows are the document's exercises, a Total column with more than one criterion and a Total row with more than one exercise"#),
+        CommandSpec::new("exercise.resultsTable", "Results Table", "Teaching › Exercise", results_table::command)
+            .when(|s| if scan(s).exercises.is_empty() { Some("the document has no exercise") } else { None })
+            .params(r#"{"exercise"?: n (1-based; default: at the caret, or the document's only one), "on"?: bool (a table after the exercise with a row per result of each question: question, symbol, value, unit, rebuilt with the results summary and hidden with the solution / remove it)} → {"exercise", "on", "rows": [{"question", "symbol", "value", "unit"}] (every result), "omitted": n (results past the table's row limit, counted in its last row)}"#),
+        CommandSpec::new("exercise.variantSummary", "Summary by Variant", "Teaching › Exercise", variant_summary::command)
+            .when(|s| if scan(s).exercises.is_empty() { Some("the document has no exercise") } else { None })
+            .params(r#"{"on"?: bool (a table after the last exercise with a row per result of each exercise and a column per variant, worked out in memory without changing the active variants, rebuilt with the results summary and hidden in the students' copy / remove it)} → {"on", "variants": [name], "rows": [{"exercise", "question", "symbol", "values": {name: value}, "unit"}], "omitted": n (rows past the table's row limit, counted in its last row)}"#),
         CommandSpec::new("exercise.totalScore", "Total Score", "Teaching › Scores", total_score::command)
             .params(r#"{"on"?: bool (insert a right-aligned `Punteggio: .......... / 20 pt` line after the caret's paragraph, outside the exercises / remove it), "points"?: number | null (the maximum used when the document's points give none)} → {"on", "points" (the maximum shown), "computed" (the scores table's grand total, else the exercises' question points added up; null without points), "manual"}"#),
         CommandSpec::new("exercise.grading", "Grading Scale", "Teaching › Scores", grading::command)
@@ -2156,8 +2165,10 @@ pub(crate) fn update(s: &mut Session) -> bool {
     changed |= structure::free_paragraph(s);
     let layout = scan(s);
     if layout.exercises.is_empty() {
-        // No exercise left: the summary goes with the last one.
-        let Some((from, to)) = layout.results else { return changed };
+        // No exercise left: the summary goes with the last one, and every results table.
+        changed |= results_table::update(s, &std::collections::HashMap::new());
+        changed |= variant_summary::update(s);
+        let Some((from, to)) = scan(s).results else { return changed };
         if s.doc.body.get(from..=to).is_none() {
             return changed;
         }
@@ -2239,6 +2250,10 @@ pub(crate) fn update(s: &mut Session) -> bool {
     // Calculation questions: their result lines.
     changed |= items::result_lines(s, &layout, &answers);
     changed |= stem_items::problem_guides(s, &answers);
+    // The results tables after the exercises that ask for one.
+    changed |= results_table::update(s, &answers);
+    // The summary by variant after the last exercise (and its results table).
+    changed |= variant_summary::update(s);
     let layout = scan(s);
     // Hidden results are hidden text in the summary; the heading too when every one is hidden.
     // Each line: its style, its text, whether hidden, the results written as equations after the text.
