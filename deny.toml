@@ -59,14 +59,6 @@ ignore = [
     # most crates, and of sigstore-* through craft-update and winprint). Moving to jiff or time is
     # separate work.
     { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, no fixed release; replacement (jiff/time) is separate work" },
-    # Unmaintained, no fixed release: Linux accessibility (AT-SPI over D-Bus) through eframe's
-    # accesskit and zbus 5; they go when egui moves to zbus 6.
-    { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained, via eframe/accesskit/zbus 5; no fixed release" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained, via eframe/accesskit/zbus 5; no fixed release" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained, via eframe/accesskit/zbus 5; no fixed release" },
-    # Unmaintained proc macro, build time only: winprint (craft-print, Windows printing) through
-    # fmt-derive; to be replaced in storytold/winprint.rs.
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained, build-time macro via winprint's fmt-derive" },
 ]
 
 [bans]
