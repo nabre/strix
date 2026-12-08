@@ -1,0 +1,24 @@
+# Strix: the web build's Trunk settings, seen from the workspace root.
+#
+# The real configuration is apps/strix-web/Trunk.toml (`cargo xtask dev --web`, or `trunk serve`
+# from apps/strix-web). This copy exists so that Trunk started from the root also works: with no
+# Trunk.toml in the directory it starts from, `trunk serve apps/strix-web/index.html` looks for the
+# crate in the root Cargo.toml, a virtual workspace, and stops with "could not find the root
+# package of the target crate" (and would ignore the port, dist and watch settings anyway).
+#
+# Keep the two files in step: same values, the paths written from here instead of from
+# apps/strix-web. A test checks it (xtask/src/web_dev.rs, part of `cargo xtask ci`).
+[build]
+target = "apps/strix-web/index.html"
+dist = "dist/web"
+public_url = "./"
+filehash = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8771
+
+[watch]
+# The whole workspace, without the build outputs, which would otherwise rebuild in a loop.
+watch = ["."]
+ignore = ["target", "dist", ".git", "plan"]

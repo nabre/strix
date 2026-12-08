@@ -17,6 +17,7 @@ mod unused;
 mod upstream;
 mod version;
 mod visual_diff;
+mod web_dev;
 mod workflows;
 
 use std::path::{Path, PathBuf};

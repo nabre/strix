@@ -8,6 +8,9 @@
 //! `apps/strix-web`, which rebuilds on every change and reloads the page by itself (no watchexec
 //! needed), on 127.0.0.1:8771 (`apps/strix-web/Trunk.toml`); open it in a browser, from another
 //! computer through an SSH tunnel to that port. `--sample` becomes `?sample` in the address.
+//! Trunk started by hand goes the same way: from `apps/strix-web`, or from the workspace root, where
+//! a second `Trunk.toml` repeats the settings (`web_dev.rs` keeps the two in step and checks that
+//! the wasm target is installed).
 //!
 //! Tuned to spare RAM and disk rather than to win seconds: no debug info for Strix's own crates
 //! (dependencies already have none, see `[profile.dev.package."*"]`) and half the cores for rustc
@@ -83,6 +86,10 @@ fn run_web(once: bool, app_args: &[&str]) -> Result<(), String> {
             "dev: trunk not found: install it with `cargo install trunk --locked` and add the target with `rustup target add wasm32-unknown-unknown`"
                 .into(),
         );
+    }
+    crate::web_dev::check_wasm_target(&crate::root())?;
+    if let Err(e) = crate::web_dev::check_trunk_configs(&crate::root()) {
+        eprintln!("dev: warning: {e}");
     }
     let ignored: Vec<&&str> = app_args.iter().filter(|a| **a != "--sample").collect();
     if !ignored.is_empty() {

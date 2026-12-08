@@ -456,7 +456,10 @@ strix-cli run --template test \
 strix-cli commands                                # every command id
 ```
 
-Web: `cd apps/strix-web && trunk serve`, then open <http://127.0.0.1:8771/?sample>.
+Web: `cargo xtask dev --web`, or `cd apps/strix-web && trunk serve`, then open <http://127.0.0.1:8771/?sample>.
+Trunk reads its settings (port, output folder, watched folders) from the `Trunk.toml` of the folder
+it starts in: start it from `apps/strix-web` or from the repository root, which has a copy of the
+same settings, not from another folder with the path of `index.html`.
 
 Before a commit, `cargo xtask ci` runs formatting, clippy, the tests, the asset-attribution
 check, the layering check and the wasm build. Contributor and agent instructions:

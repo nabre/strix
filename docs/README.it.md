@@ -342,7 +342,10 @@ cargo run --release -p strix -- problema.xmath    # apre un documento Strix
 strix-cli convert problema.xmath problema.pdf     # esportazione statica: pdf, png, tex, html, md
 ```
 
-Web: `cd apps/strix-web && trunk serve`, poi apri <http://127.0.0.1:8771/?sample>.
+Web: `cargo xtask dev --web`, oppure `cd apps/strix-web && trunk serve`, poi apri <http://127.0.0.1:8771/?sample>.
+Trunk legge le impostazioni (porta, cartella di uscita, cartelle osservate) dal `Trunk.toml` della
+cartella da cui parte: avvialo da `apps/strix-web` o dalla radice del repository, che ne ha una
+copia, non da un'altra cartella con il percorso di `index.html`.
 
 ## Stato e roadmap
 

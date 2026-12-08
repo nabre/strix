@@ -1,5 +1,7 @@
 # Modified by the Strix contributors (fork of WordCraft); see NOTICE.
 # Build with: trunk build --release   (from apps/strix-web)
+# The root Trunk.toml repeats these values with the paths written from the workspace root, for
+# Trunk started there: change both together (xtask/src/web_dev.rs checks it in `cargo xtask ci`).
 [build]
 target = "index.html"
 dist = "../../dist/web"
