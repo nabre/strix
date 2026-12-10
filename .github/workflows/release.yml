@@ -316,7 +316,7 @@ jobs:
       # craft-proof's Language data (spelling lists, hyphenation patterns): craft-i18n at the commit in
       # craft-i18n.rev (sets CRAFT_I18N_DIR and CRAFT_I18N_REQUIRED=1).
       - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: aarch64-apple-darwin, x86_64-apple-darwin
@@ -380,7 +380,7 @@ jobs:
       # craft-proof's Language data (spelling lists, hyphenation patterns): craft-i18n at the commit in
       # craft-i18n.rev (sets CRAFT_I18N_DIR and CRAFT_I18N_REQUIRED=1).
       - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
@@ -481,7 +481,7 @@ jobs:
       - uses: storytold/craft-common-actions/actions/install-linux-deps@main
         with:
           deb-arch: ${{ matrix.deb }}
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -529,7 +529,7 @@ jobs:
       # craft-proof's Language data (spelling lists, hyphenation patterns): craft-i18n at the commit in
       # craft-i18n.rev (sets CRAFT_I18N_DIR and CRAFT_I18N_REQUIRED=1).
       - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: riscv64gc-unknown-linux-gnu
@@ -653,7 +653,7 @@ jobs:
       # craft-proof's Language data (spelling lists, hyphenation patterns): craft-i18n at the commit in
       # craft-i18n.rev (sets CRAFT_I18N_DIR and CRAFT_I18N_REQUIRED=1).
       - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown

@@ -38,7 +38,7 @@ jobs:
     needs: [scope]
     if: needs.scope.outputs.run != 'false'
     # Immutable supporting workflow revision until the new install contract lands upstream.
-    uses: storytold/craft-common-actions/.github/workflows/windows-arm64.yml@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+    uses: storytold/craft-common-actions/.github/workflows/windows-arm64.yml@b523794566de71b5679c7290ed63308017b2f66d
     with:
       app-name: strix
       app-dir: Strix
