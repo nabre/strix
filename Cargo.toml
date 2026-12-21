@@ -136,6 +136,14 @@ unsafe_code = "forbid"
 # cargo llvm-cov sets `--cfg coverage`; timing tests skip themselves under its instrumentation.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
+[workspace.lints.cargo]
+# Strix: the workspace manifest is upstream WordCraft's (docs/upstream.md). It declares
+# dependencies and package fields for upstream's crates that Strix's crates don't inherit, and
+# dead lines in upstream files stay until upstream drops them. `cargo xtask unused` is the check
+# for what Strix's own crates declare and never use.
+unused_workspace_dependencies = "allow"
+unused_workspace_package_fields = "allow"
+
 [workspace.lints.clippy]
 cognitive_complexity = "deny"
 wildcard_imports = "deny"
