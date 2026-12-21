@@ -9,6 +9,7 @@ use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef};
 
+use super::ctl_el;
 use crate::{CmdError, CmdResult, Session, p};
 
 pub const TAG_EXPR: &str = "strix:expr";
@@ -41,47 +42,33 @@ fn plain_letter(c: char) -> char {
     c
 }
 
-fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-fn unescape_xml(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
-}
-
 /// Reads the formula stored on a `strix:expr` content control.
 pub(crate) fn read_formula(ctl: &ContentControl) -> Option<String> {
-    let open = format!("<{EL}>");
-    let close = format!("</{EL}>");
-    let raw = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close))?;
-    let f = clean_expr(&unescape_xml(raw));
+    let f = clean_expr(&ctl_el::read(ctl, EL)?);
     (!f.is_empty()).then_some(f)
 }
 
 /// Writes `formula` onto a `strix:expr` content control.
 pub(crate) fn write_formula(ctl: &mut ContentControl, formula: &str) {
-    let open = format!("<{EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
     let clean = clean_expr(formula);
-    if !clean.is_empty() {
-        ctl.extra.push(format!("{open}{}</{EL}>", escape_xml(&clean)));
+    if clean.is_empty() {
+        ctl_el::remove(ctl, EL);
+    } else {
+        ctl_el::write(ctl, EL, &clean);
     }
 }
 
 /// How the value of a `strix:expr` control is shown: one of [`SHOW_MODES`].
 pub(crate) fn read_show(ctl: &ContentControl) -> &'static str {
-    let open = format!("<{EL_SHOW}>");
-    let close = format!("</{EL_SHOW}>");
-    let raw = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close)).unwrap_or_default();
+    let raw = ctl_el::read(ctl, EL_SHOW).unwrap_or_default();
     SHOW_MODES.into_iter().find(|m| *m == raw.trim()).unwrap_or("value")
 }
 
 /// Sets how the value of a `strix:expr` control is shown (`value`, the default, is not stored).
 fn write_show(ctl: &mut ContentControl, show: &str) {
-    let open = format!("<{EL_SHOW}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if let Some(m) = SHOW_MODES.into_iter().find(|m| *m == show && *m != "value") {
-        ctl.extra.push(format!("{open}{m}</{EL_SHOW}>"));
+    match SHOW_MODES.into_iter().find(|m| *m == show && *m != "value") {
+        Some(m) => ctl_el::write(ctl, EL_SHOW, m),
+        None => ctl_el::remove(ctl, EL_SHOW),
     }
 }
 

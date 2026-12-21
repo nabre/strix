@@ -41,6 +41,7 @@ use wordcraft_doc::para::{OBJ, PTabAlign, PTabBase};
 use wordcraft_doc::props::{CharProps, NumRef, Rgb};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
+use super::ctl_el;
 use super::{Layout, MAX_QUESTIONS, STYLE_QUESTION, TAG_EXERCISE, TAG_QUESTIONS, control, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -125,20 +126,14 @@ impl Kind {
 
 /// The kind kept on an exercise control.
 pub(crate) fn read_kind(ctl: &ContentControl) -> Kind {
-    let open = format!("<{KIND_EL} ");
-    ctl.extra
-        .iter()
-        .find(|x| x.starts_with(&open))
-        .and_then(|el| el.split_once("val=\"")?.1.split_once('"').map(|(v, _)| v.to_string()))
-        .and_then(|v| Kind::parse(&v))
-        .unwrap_or_default()
+    ctl_el::attr(ctl, KIND_EL, "val").and_then(|v| Kind::parse(&v)).unwrap_or_default()
 }
 
 fn write_kind(ctl: &mut ContentControl, k: Kind) {
-    let open = format!("<{KIND_EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if k != Kind::Problem {
-        ctl.extra.push(format!("<{KIND_EL} val=\"{}\"/>", k.name()));
+    if k == Kind::Problem {
+        ctl_el::remove(ctl, KIND_EL);
+    } else {
+        ctl_el::write_attrs(ctl, KIND_EL, &[("val", k.name().to_string())]);
     }
 }
 
@@ -319,19 +314,11 @@ impl Answer {
 }
 
 pub(super) fn read_answer(ctl: &ContentControl) -> Answer {
-    let open = format!("<{ANSWER_EL}>");
-    let close = format!("</{ANSWER_EL}>");
-    let Some(raw) = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close)) else { return Answer::default() };
-    let json = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-    serde_json::from_str::<Answer>(&json).unwrap_or_default().sanitized()
+    ctl_el::read_json::<Answer>(ctl, ANSWER_EL).unwrap_or_default().sanitized()
 }
 
 fn write_answer(ctl: &mut ContentControl, a: &Answer) {
-    let open = format!("<{ANSWER_EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    let json = serde_json::to_string(a).unwrap_or_default();
-    let escaped = json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    ctl.extra.push(format!("{open}{escaped}</{ANSWER_EL}>"));
+    let _ = ctl_el::write_json(ctl, ANSWER_EL, a);
 }
 
 /// An inline control (`block` off).
@@ -361,18 +348,13 @@ pub(super) fn is_correct(c: &ContentControl) -> bool {
 }
 
 fn read_points_ctl(ctl: &ContentControl) -> Option<f64> {
-    let open = format!("<{POINTS_EL} ");
-    let el = ctl.extra.iter().find(|x| x.starts_with(&open))?;
-    let (_, rest) = el.split_once("val=\"")?;
-    let (raw, _) = rest.split_once('"')?;
-    raw.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS))
+    ctl_el::attr(ctl, POINTS_EL, "val")?.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS))
 }
 
 fn write_points_ctl(ctl: &mut ContentControl, pts: Option<f64>) {
-    let open = format!("<{POINTS_EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if let Some(v) = pts.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)) {
-        ctl.extra.push(format!("<{POINTS_EL} val=\"{v}\"/>"));
+    match pts.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)) {
+        Some(v) => ctl_el::write_attrs(ctl, POINTS_EL, &[("val", v.to_string())]),
+        None => ctl_el::remove(ctl, POINTS_EL),
     }
 }
 

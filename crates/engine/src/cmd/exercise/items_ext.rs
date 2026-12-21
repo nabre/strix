@@ -8,6 +8,7 @@ use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::{CharProps, Rgb, TextColor};
 use wordcraft_doc::{Block, InlineObject, Paragraph};
 
+use super::ctl_el;
 use crate::Session;
 
 pub const TAG_RATIONALE: &str = "strix:exercise.rationale";
@@ -25,42 +26,24 @@ fn clean_rationale(raw: &str) -> String {
     raw.chars().filter(|&c| !c.is_control() && c != OBJ).take(MAX_RATIONALE_CHARS).collect::<String>().trim().to_string()
 }
 
-fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-fn unescape_xml(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
-}
-
 pub(super) fn read_rationale(ctl: &ContentControl) -> Option<String> {
-    let open = format!("<{RATIONALE_EL}>");
-    let close = format!("</{RATIONALE_EL}>");
-    let raw = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close))?;
-    let s = clean_rationale(&unescape_xml(raw));
+    let s = clean_rationale(&ctl_el::read(ctl, RATIONALE_EL)?);
     (!s.is_empty()).then_some(s)
 }
 
 pub(super) fn write_rationale(ctl: &mut ContentControl, rationale: Option<&str>) {
-    let open = format!("<{RATIONALE_EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if let Some(r) = rationale.map(clean_rationale).filter(|s| !s.is_empty()) {
-        ctl.extra.push(format!("{open}{}</{RATIONALE_EL}>", escape_xml(&r)));
+    match rationale.map(clean_rationale).filter(|s| !s.is_empty()) {
+        Some(r) => ctl_el::write(ctl, RATIONALE_EL, &r),
+        None => ctl_el::remove(ctl, RATIONALE_EL),
     }
 }
 
 pub(super) fn read_choice_idx(ctl: &ContentControl) -> Option<usize> {
-    let open = format!("<{CHOICE_IDX_EL} ");
-    let el = ctl.extra.iter().find(|x| x.starts_with(&open))?;
-    let (_, rest) = el.split_once("val=\"")?;
-    let (num, _) = rest.split_once('"')?;
-    num.parse::<usize>().ok()
+    ctl_el::attr(ctl, CHOICE_IDX_EL, "val")?.parse::<usize>().ok()
 }
 
 pub(super) fn write_choice_idx(ctl: &mut ContentControl, idx: usize) {
-    let open = format!("<{CHOICE_IDX_EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    ctl.extra.push(format!("<{CHOICE_IDX_EL} val=\"{idx}\"/>"));
+    ctl_el::write_attrs(ctl, CHOICE_IDX_EL, &[("val", idx.to_string())]);
 }
 
 /// Formats the acceptable interval suffix `(±tol: lo – hi unit)` for a `Mode::Calc` teacher result line.
