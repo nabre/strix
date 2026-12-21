@@ -298,6 +298,7 @@ impl Drawing {
 
     /// A rectangular array of the entities at `indices`: `cols` × `rows` items, `dx` and `dy`
     /// apart (the originals are the first), all one group. Returns the copies' indices.
+    #[cfg(test)]
     pub fn array_rect(&mut self, indices: &[usize], cols: usize, rows: usize, dx: f64, dy: f64) -> Result<Vec<usize>, String> {
         let items = cols.saturating_mul(rows);
         if cols == 0 || rows == 0 || items > MAX_ARRAY {

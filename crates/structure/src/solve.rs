@@ -186,6 +186,7 @@ impl MemberResult {
     }
 
     /// Is there a concentrated load at `x` (the diagrams jump there)?
+    #[cfg(test)]
     pub fn jumps_at(&self, x: f64) -> bool {
         let tol = 1e-9 * (1.0 + self.length);
         self.loads.iter().any(|l| match *l {

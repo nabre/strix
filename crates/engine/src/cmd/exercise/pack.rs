@@ -13,35 +13,11 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use wordcraft_doc::props::{Align, CellProps, CharProps, ParaProps};
 use wordcraft_doc::table::{Cell, Row, Table};
-use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
+use wordcraft_doc::{Block, Paragraph, StoryRef, para_block};
 
 use super::items::{Mode, QuizAnswer, items, quiz_answer};
 use super::{STYLE_HEADING, doc_words, numbering, plain, scan};
 use crate::{CmdError, CmdResult, Session, p};
-
-const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-pub(crate) fn base64_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        out.push(B64_TABLE[usize::from(b0 >> 2)] as char);
-        out.push(B64_TABLE[usize::from(((b0 & 0x03) << 4) | (b1 >> 4))] as char);
-        if chunk.len() > 1 {
-            out.push(B64_TABLE[usize::from(((b1 & 0x0f) << 2) | (b2 >> 6))] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(B64_TABLE[usize::from(b2 & 0x3f)] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
 
 fn sanitize_filename_part(raw: &str) -> String {
     let s: String = raw.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).take(32).collect();
@@ -161,7 +137,6 @@ fn collect_synoptic_column(sess: &Session) -> Vec<(String, String)> {
             }
         }
     }
-    let _ = InlineObject::ControlEnd;
     rows
 }
 
@@ -371,7 +346,7 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
         if return_bytes {
             let suggested = path_opt.unwrap_or("Pacchetto_Valutazione.zip");
             out["zipName"] = json!(suggested);
-            out["zipBase64"] = json!(base64_encode(&zip_bytes));
+            out["zipBase64"] = json!(crate::cmd::insert::base64_encode(&zip_bytes));
         }
     } else if let Some(dir) = path_opt {
         let written = crate::io::write_pack_dir(dir, &files).map_err(CmdError::Failed)?;
