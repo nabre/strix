@@ -19,6 +19,7 @@ use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, InlineObject, Paragraph, Pos, StoryRef, para_block};
 
+use super::ctl_el;
 use super::items::{Kind, read_kind, span};
 use super::{MAX_TEXT, TAG_EXERCISE, TAG_TEXT, TAG_TITLE, Words, body_path, control, exercise_words, para, scan, target};
 use crate::{CmdError, CmdResult, Selection, Session, p};
@@ -59,19 +60,14 @@ pub(crate) fn read(ctl: &ContentControl) -> Line {
 
 /// The title kept aside on the title control.
 fn read_stash(ctl: &ContentControl) -> Option<String> {
-    let (open, close) = (format!("<{STASH}>"), format!("</{STASH}>"));
-    let raw = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close))?;
-    Some(raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"))
+    ctl_el::read(ctl, STASH)
 }
 
 /// Keep `title` aside on the title control (nothing: none kept).
 fn write_stash(ctl: &mut ContentControl, title: Option<&str>) {
-    let open = format!("<{STASH}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if let Some(t) = title.filter(|t| !t.is_empty()) {
-        let t: String = t.chars().take(MAX_TEXT).collect();
-        let escaped = t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        ctl.extra.push(format!("{open}{escaped}</{STASH}>"));
+    match title.filter(|t| !t.is_empty()) {
+        Some(t) => ctl_el::write(ctl, STASH, &t.chars().take(MAX_TEXT).collect::<String>()),
+        None => ctl_el::remove(ctl, STASH),
     }
 }
 

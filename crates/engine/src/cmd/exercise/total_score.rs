@@ -14,6 +14,7 @@ use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::{Align, CharProps};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
+use super::ctl_el;
 use super::{doc_words, scan};
 use crate::{CmdError, CmdResult, Session};
 
@@ -26,18 +27,13 @@ const DOTS: &str = "..........";
 const SHORT_DOTS: &str = ".....";
 
 fn read_manual(ctl: &ContentControl) -> Option<f64> {
-    let open = format!("<{EL} ");
-    let el = ctl.extra.iter().find(|x| x.starts_with(&open))?;
-    let (_, rest) = el.split_once("val=\"")?;
-    let (raw, _) = rest.split_once('"')?;
-    raw.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS))
+    ctl_el::attr(ctl, EL, "val")?.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS))
 }
 
 fn write_manual(ctl: &mut ContentControl, v: Option<f64>) {
-    let open = format!("<{EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if let Some(v) = v.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)) {
-        ctl.extra.push(format!("<{EL} val=\"{v}\"/>"));
+    match v.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)) {
+        Some(v) => ctl_el::write_attrs(ctl, EL, &[("val", v.to_string())]),
+        None => ctl_el::remove(ctl, EL),
     }
 }
 

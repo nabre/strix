@@ -18,6 +18,7 @@ use wordcraft_doc::control::ContentControl;
 use wordcraft_doc::graph_paper::{GraphPaper, GridPlacement};
 use wordcraft_doc::{Block, InlineObject, para_block};
 
+use super::ctl_el;
 use super::{Exercise, Layout, TAG_EXERCISE, para, scan, target, update};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -40,18 +41,16 @@ impl Default for Show {
 
 /// The settings kept on an exercise control.
 pub(crate) fn read(ctl: &ContentControl) -> Show {
-    let open = format!("<{EL} ");
-    let Some(el) = ctl.extra.iter().find(|x| x.starts_with(&open)) else { return Show::default() };
-    let off = |name: &str| el.contains(&format!("{name}=\"0\""));
+    let off = |name: &str| ctl_el::attr(ctl, EL, name).as_deref() == Some("0");
     Show { solution: !off("solution"), results: !off("results") }
 }
 
 /// Keep `sh` on an exercise control (nothing when everything shows).
 pub(crate) fn write(ctl: &mut ContentControl, sh: Show) {
-    let open = format!("<{EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if sh != Show::default() {
-        ctl.extra.push(format!("<{EL} solution=\"{}\" results=\"{}\"/>", u8::from(sh.solution), u8::from(sh.results)));
+    if sh == Show::default() {
+        ctl_el::remove(ctl, EL);
+    } else {
+        ctl_el::write_attrs(ctl, EL, &[("solution", u8::from(sh.solution).to_string()), ("results", u8::from(sh.results).to_string())]);
     }
 }
 

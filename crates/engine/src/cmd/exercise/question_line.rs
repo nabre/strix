@@ -18,6 +18,7 @@ use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::{CharProps, NumRef, ParaProps};
 use wordcraft_doc::{Block, InlineObject, Paragraph, para_block};
 
+use super::ctl_el;
 use super::items::{TAG_ITEM, items, span};
 use super::title_line::{self, Line};
 use super::{STYLE_QUESTION, STYLE_TITLE, TAG_TITLE, Words, exercise_words, scan};
@@ -33,13 +34,8 @@ pub(super) fn joined(p: &Paragraph) -> bool {
 
 /// The question list kept on a title paragraph holding the question.
 pub(super) fn kept_list(p: &Paragraph) -> Option<NumRef> {
-    let open = format!("<{LIST_EL} ");
-    let el = title_ctl_ref(p)?.extra.iter().find(|x| x.starts_with(&open))?.clone();
-    let attr = |name: &str| -> Option<u32> {
-        let key = format!("{name}=\"");
-        let from = el.find(&key)? + key.len();
-        el.get(from..)?.split('"').next()?.parse().ok()
-    };
+    let ctl = title_ctl_ref(p)?;
+    let attr = |name: &str| -> Option<u32> { ctl_el::attr(ctl, LIST_EL, name)?.parse().ok() };
     let num = attr("num").filter(|&n| n != 0)?;
     let level = u8::try_from(attr("level").unwrap_or(0)).unwrap_or(0).min(super::MAX_LEVEL);
     Some(NumRef { num, level })
@@ -169,10 +165,9 @@ fn join(s: &mut Session, at: usize, mut q: usize, props: &CharProps) -> bool {
     let Some(Block::Para(title)) = s.doc.body.get_mut(at).map(Arc::make_mut) else { return false };
     clear_line(title);
     if let Some(c) = title_ctl(title) {
-        let open = format!("<{LIST_EL} ");
-        c.extra.retain(|x| !x.starts_with(&open));
-        if let Some(n) = list {
-            c.extra.push(format!("<{LIST_EL} num=\"{}\" level=\"{}\"/>", n.num, n.level));
+        match list {
+            Some(n) => ctl_el::write_attrs(c, LIST_EL, &[("num", n.num.to_string()), ("level", n.level.to_string())]),
+            None => ctl_el::remove(c, LIST_EL),
         }
     }
     let cut = title.text.len();
@@ -206,8 +201,7 @@ fn split(s: &mut Session, at: usize, _w: &Words, props: &CharProps, shown: &str)
     let list = kept_list(title);
     let Ok(mut rest) = title.split_off(cut) else { return false };
     if let Some(c) = title_ctl(title) {
-        let open = format!("<{LIST_EL} ");
-        c.extra.retain(|x| !x.starts_with(&open));
+        ctl_el::remove(c, LIST_EL);
     }
     title.props.tabs = None;
     if line_empty(title) {

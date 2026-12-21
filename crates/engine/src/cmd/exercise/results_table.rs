@@ -31,6 +31,7 @@ use wordcraft_doc::props::{Align, CharProps};
 use wordcraft_doc::table::{Cell, Row as TableRow, Table};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
+use super::ctl_el;
 use super::expected;
 use super::items::{self, Mode};
 use super::{Layout, Part, STYLE_HEADING, TAG_EXERCISE, control, exercise_at_caret, exercise_words, para, scan};
@@ -70,16 +71,15 @@ impl Row {
 
 /// Whether an exercise control asks for a results table.
 fn wanted(ctl: &ContentControl) -> bool {
-    let open = format!("<{EL} ");
-    ctl.extra.iter().any(|x| x.starts_with(&open) && x.contains("on=\"1\""))
+    ctl_el::attr(ctl, EL, "on").as_deref() == Some("1")
 }
 
 /// Keep the setting on an exercise control (nothing when off).
 fn write(ctl: &mut ContentControl, on: bool) {
-    let open = format!("<{EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
     if on {
-        ctl.extra.push(format!("<{EL} on=\"1\"/>"));
+        ctl_el::write_attrs(ctl, EL, &[("on", "1".into())]);
+    } else {
+        ctl_el::remove(ctl, EL);
     }
 }
 

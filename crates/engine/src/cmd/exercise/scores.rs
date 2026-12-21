@@ -15,6 +15,7 @@ use wordcraft_doc::props::{Align, CharProps};
 use wordcraft_doc::table::{Cell, Row, Table};
 use wordcraft_doc::{Block, Paragraph, StoryRef, para_block};
 
+use super::ctl_el;
 use super::{doc_words, numbering, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -55,17 +56,11 @@ pub(super) fn shown(v: f64, comma: bool) -> String {
 }
 
 fn criteria_count(ctl: &ContentControl) -> Option<usize> {
-    let open = format!("<{EL} ");
-    let el = ctl.extra.iter().find(|x| x.starts_with(&open))?;
-    let (_, rest) = el.split_once("criteria=\"")?;
-    let (n, _) = rest.split_once('"')?;
-    n.parse::<usize>().ok().map(|n| n.clamp(1, MAX_CRITERIA))
+    ctl_el::attr(ctl, EL, "criteria")?.parse::<usize>().ok().map(|n| n.clamp(1, MAX_CRITERIA))
 }
 
 fn write_count(ctl: &mut ContentControl, k: usize) {
-    let open = format!("<{EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    ctl.extra.push(format!("<{EL} criteria=\"{}\"/>", k.clamp(1, MAX_CRITERIA)));
+    ctl_el::write_attrs(ctl, EL, &[("criteria", k.clamp(1, MAX_CRITERIA).to_string())]);
 }
 
 fn control_of(t: &Table) -> Option<&ContentControl> {
