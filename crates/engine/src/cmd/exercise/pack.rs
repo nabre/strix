@@ -15,7 +15,7 @@ use wordcraft_doc::props::{Align, CellProps, CharProps, ParaProps};
 use wordcraft_doc::table::{Cell, Row, Table};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
-use super::items::{Mode, correct_letters, items};
+use super::items::{Mode, QuizAnswer, items, quiz_answer};
 use super::{STYLE_HEADING, doc_words, numbering, plain, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -98,13 +98,7 @@ pub(super) fn apply_variant_to_session(sess: &mut Session, vi: usize) {
 /// Extracts `(question_label, answer_summary)` rows from `sess` (evaluated with `solution: true`).
 fn collect_synoptic_column(sess: &Session) -> Vec<(String, String)> {
     let layout = scan(sess);
-    let calc_opts = crate::cmd::calc::options_now(sess);
-    let mut calc_map: std::collections::HashMap<(usize, u32), Vec<String>> = std::collections::HashMap::new();
-    for (top, qn, txt) in crate::cmd::calc::answers(sess, &calc_opts) {
-        if let Some(Some(ex_i)) = layout.parts.get(top).map(|(x, _)| *x) {
-            calc_map.entry((ex_i, qn)).or_default().push(txt);
-        }
-    }
+    let calc_map = super::answers_now(sess, &layout, &crate::cmd::calc::options_now(sess));
     let num = numbering::current(sess);
     let ex_labels: Vec<String> = (0..layout.exercises.len()).map(|n| num.label(n)).collect();
     let mut rows: Vec<(String, String)> = Vec::new();
@@ -120,22 +114,21 @@ fn collect_synoptic_column(sess: &Session) -> Vec<(String, String)> {
                     let sub = ex.questions.get(q_idx).map(|q| q.label.as_str()).unwrap_or("");
                     format!("{ex_prefix} {sub}").trim().to_string()
                 };
-                let ans = match it.settings.mode {
-                    Mode::Choice => {
-                        let w = super::exercise_words(sess, &layout, e_idx);
-                        let letters = it.answer.map(|r| correct_letters(sess, r, it.settings.true_false, w)).unwrap_or_default();
-                        if letters.is_empty() { "—".to_string() } else { letters.join(", ") }
-                    }
-                    Mode::Calc => {
-                        let line = it.answer.map(|r| super::items::line_values(sess, r).join("; ")).filter(|l| !l.is_empty());
-                        line.unwrap_or_else(|| {
-                            let qn = u32::try_from(q_idx + 1).unwrap_or(u32::MAX);
-                            calc_map.get(&(e_idx, qn)).and_then(|v| v.last()).cloned().unwrap_or_else(|| "—".into())
-                        })
-                    }
-                    Mode::Drawing => "[CAD]".to_string(),
-                    Mode::Ordering => super::stem_items::ordering::summary(&it.settings.items, &ex.data, e_idx, q_idx).unwrap_or_else(|| "—".into()),
-                    Mode::Open | Mode::Worked | Mode::Cloze | Mode::Matching => {
+                let ans = match quiz_answer(sess, &layout, e_idx, q_idx, it, &calc_map) {
+                    QuizAnswer::Letters(letters) if letters.is_empty() => "—".to_string(),
+                    QuizAnswer::Letters(letters) => letters,
+                    // The answer line's values, else the last result.
+                    QuizAnswer::Results(found) => it
+                        .answer
+                        .map(|r| super::items::line_values(sess, r).join("; "))
+                        .filter(|l| !l.is_empty())
+                        .or_else(|| found.last().cloned())
+                        .unwrap_or_else(|| "—".into()),
+                    QuizAnswer::Ordering(order) => order,
+                    QuizAnswer::None if it.settings.mode == Mode::Drawing => "[CAD]".to_string(),
+                    QuizAnswer::None if matches!(it.settings.mode, Mode::Choice | Mode::Ordering) => "—".to_string(),
+                    // Open and worked answers, texts to complete, matchings: the answer's text, shortened.
+                    QuizAnswer::Open | QuizAnswer::Words(_) | QuizAnswer::None => {
                         let snippet = it
                             .answer
                             .and_then(|(a, b)| {

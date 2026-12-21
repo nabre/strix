@@ -213,7 +213,7 @@ fn shows_variant(s: &Session, vi: usize) -> bool {
 /// The rows of every exercise of `s` as their results tables have them, by exercise.
 fn rows_now(s: &Session) -> Vec<Vec<results_table::Row>> {
     let layout = scan(s);
-    let answers = results_table::answers_now(s, &layout);
+    let answers = super::answers_now(s, &layout, &crate::cmd::calc::options_now(s));
     (0..layout.exercises.len()).map(|e| results_table::rows(s, &layout, e, &answers)).collect()
 }
 

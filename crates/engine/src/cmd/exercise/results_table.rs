@@ -33,7 +33,7 @@ use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
 use super::ctl_el;
 use super::expected;
-use super::items::{self, Mode};
+use super::items::{self, QuizAnswer};
 use super::{Layout, Part, STYLE_HEADING, TAG_EXERCISE, control, exercise_at_caret, exercise_words, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -225,19 +225,6 @@ fn calc_row(label: &str, found: &str) -> Row {
     Row { question, symbol: clip(symbol), value: clip(&number), unit: clip(&unit), ..Row::default() }
 }
 
-/// The words hidden in the blocks `a..=b` (a text to complete), in order.
-fn hidden_words(s: &Session, (a, b): (usize, usize)) -> Vec<String> {
-    (a..=b)
-        .filter_map(|i| s.doc.body.get(i)?.as_para())
-        .flat_map(|p| {
-            super::expr::expr_spans(p).into_iter().filter_map(|(at, _)| match p.object_at(at) {
-                Some(InlineObject::ControlStart { control }) => super::word_blank::read(control),
-                _ => None,
-            })
-        })
-        .collect()
-}
-
 /// The rows of exercise `e`, from `answers` (the result equations' values by exercise and
 /// question, as the summary has them): what the summary lists, one row per result.
 pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(usize, u32), Vec<String>>) -> Vec<Row> {
@@ -249,7 +236,6 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
     let label = |k: usize| ex.questions.get(k).map(|q| q.label.clone()).unwrap_or_default();
     let mut out = Vec::new();
     if ex.kind.quiz() {
-        let w = exercise_words(s, layout, e);
         let its = items::items(s, layout, e);
         let variant = expected::variant_name(ex, ex.data.active);
         let eval = its
@@ -260,21 +246,19 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
         let lone = its.len() == 1;
         for (k, it) in its.iter().enumerate() {
             let label = if lone { String::new() } else { label(k) };
-            match it.settings.mode {
-                Mode::Choice => {
-                    let right = it.answer.map(|r| items::correct_letters(s, r, it.settings.true_false, w)).unwrap_or_default();
-                    if !right.is_empty() {
-                        out.push(Row { question: label, value: clip(&right.join(", ")), ..Row::default() });
-                    }
+            match items::quiz_answer(s, layout, e, k, it, answers) {
+                QuizAnswer::Letters(value) if !value.is_empty() => {
+                    out.push(Row { question: label, value: clip(&value), ..Row::default() });
                 }
-                Mode::Calc => {
+                QuizAnswer::Ordering(value) => out.push(Row { question: label, value: clip(&value), ..Row::default() }),
+                QuizAnswer::Results(found) => {
                     let expected = it.settings.expected.as_ref().and_then(|expected| {
                         let value = expected.value_for(variant)?;
                         Some((value, expected.comparison(value).ok()))
                     });
                     let question = u32::try_from(k + 1).unwrap_or(u32::MAX);
                     let results = eval.as_ref().and_then(|eval| eval.answers.get(&question));
-                    out.extend(found(k).iter().enumerate().map(|(i, text)| {
+                    out.extend(found.iter().enumerate().map(|(i, text)| {
                         let mut row = calc_row(&label, text);
                         if let Some((value, comparison)) = expected {
                             let actual = results.and_then(|results| results.get(i)).and_then(|(_, quantity)| *quantity);
@@ -284,18 +268,10 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
                         row
                     }));
                 }
-                Mode::Cloze => {
-                    let words = hidden_words(s, (it.question, it.answer.map_or(it.question, |(_, b)| b)));
-                    if !words.is_empty() {
-                        out.push(Row { question: label, value: clip(&words.join(", ")), ..Row::default() });
-                    }
+                QuizAnswer::Words(words) if !words.is_empty() => {
+                    out.push(Row { question: label, value: clip(&words.join(", ")), ..Row::default() });
                 }
-                Mode::Ordering => {
-                    if let Some(value) = super::stem_items::ordering::summary(&it.settings.items, &ex.data, e, k) {
-                        out.push(Row { question: label, value: clip(&value), ..Row::default() });
-                    }
-                }
-                Mode::Open | Mode::Drawing | Mode::Worked | Mode::Matching => {}
+                QuizAnswer::Letters(_) | QuizAnswer::Words(_) | QuizAnswer::Open | QuizAnswer::None => {}
             }
         }
     } else {
@@ -515,18 +491,6 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
     changed
 }
 
-/// The results of every exercise by exercise and question, as the results summary has them.
-pub(super) fn answers_now(s: &Session, layout: &Layout) -> HashMap<(usize, u32), Vec<String>> {
-    let opts = crate::cmd::calc::options_now(s);
-    let mut answers: HashMap<(usize, u32), Vec<String>> = HashMap::new();
-    for (top, question, text) in crate::cmd::calc::answers(s, &opts) {
-        if let Some(ex) = layout.parts.get(top).and_then(|(x, _)| *x) {
-            answers.entry((ex, question)).or_default().push(text);
-        }
-    }
-    answers
-}
-
 /// The exercise a call is about: the one named (1-based), else the one at the caret (or whose
 /// results table holds it), else the document's only one.
 fn target(s: &Session, v: &Value, layout: &Layout) -> Result<usize, CmdError> {
@@ -572,7 +536,7 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     }
     let layout = scan(s);
     let on = is_on(s, &layout, e);
-    let all = if on { rows(s, &layout, e, &answers_now(s, &layout)) } else { Vec::new() };
+    let all = if on { rows(s, &layout, e, &super::answers_now(s, &layout, &crate::cmd::calc::options_now(s))) } else { Vec::new() };
     let omitted = shown(&all).1;
     Ok(json!({"exercise": e + 1, "on": on, "rows": all.iter().map(Row::json).collect::<Vec<_>>(), "omitted": omitted}))
 }

@@ -2014,6 +2014,18 @@ fn capitalized(t: &str) -> String {
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+/// The results of every exercise by exercise and question (`calc_opts`: the calculations'
+/// options, [`super::calc::options_now`]), as the results summary has them.
+fn answers_now(s: &Session, layout: &Layout, calc_opts: &strix_calc::Options) -> std::collections::HashMap<(usize, u32), Vec<String>> {
+    let mut answers: std::collections::HashMap<(usize, u32), Vec<String>> = std::collections::HashMap::new();
+    for (top, question, text) in super::calc::answers(s, calc_opts) {
+        if let Some(ex) = layout.parts.get(top).and_then(|(x, _)| *x) {
+            answers.entry((ex, question)).or_default().push(text);
+        }
+    }
+    answers
+}
+
 /// Whether the summary writes these results as equations: each one `name = value`, none a
 /// warning (those stay words).
 fn summary_math(found: &[String]) -> bool {
@@ -2234,13 +2246,8 @@ pub(crate) fn update(s: &mut Session) -> bool {
     changed |= items::update(s);
     // The answers: the values of the result equations, by exercise and question.
     let layout = scan(s);
-    let opts = super::calc::options_now(s);
-    let mut answers: std::collections::HashMap<(usize, u32), Vec<String>> = std::collections::HashMap::new();
-    for (top, question, text) in super::calc::answers(s, &opts) {
-        if let Some(ex) = layout.parts.get(top).and_then(|(x, _)| *x) {
-            answers.entry((ex, question)).or_default().push(text);
-        }
-    }
+    let calc_opts = super::calc::options_now(s);
+    let answers = answers_now(s, &layout, &calc_opts);
     // Calculation questions: their result lines.
     changed |= items::result_lines(s, &layout, &answers);
     changed |= stem_items::problem_guides(s, &answers);
@@ -2312,7 +2319,6 @@ pub(crate) fn update(s: &mut Session) -> bool {
         .unwrap_or_else(|| control(TAG_RESULTS, w.results, ControlLock::SdtContentLocked));
     let n = lines.len();
     let mut first = Some(ctl);
-    let calc_opts = super::calc::options_now(s);
     let unit_color = super::calc::unit_color_of(s);
     let mut new: Vec<Paragraph> = lines
         .iter()
