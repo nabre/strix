@@ -40,6 +40,7 @@ mod archive;
 mod archive_bank;
 mod breaks;
 mod check;
+mod ctl_el;
 pub mod data_line;
 mod delete;
 mod dsa;
@@ -1150,25 +1151,18 @@ pub fn active_variant(ctl: &ContentControl) -> Option<String> {
 
 /// The data kept on an exercise control (empty when none or unreadable).
 fn read_data(ctl: &ContentControl) -> ExerciseData {
-    let open = format!("<{DATA_EL}>");
-    let close = format!("</{DATA_EL}>");
-    let Some(raw) = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close)) else { return ExerciseData::default() };
-    let json = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-    let mut data: ExerciseData = serde_json::from_str(&json).unwrap_or_default();
+    let mut data: ExerciseData = ctl_el::read_json(ctl, DATA_EL).unwrap_or_default();
     data.sanitize();
     data
 }
 
 /// Stores `data` on an exercise control, as a `strix:` element Word ignores.
 fn write_data(ctl: &mut ContentControl, data: &ExerciseData) {
-    let open = format!("<{DATA_EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
+    ctl_el::remove(ctl, DATA_EL);
     if data.items.is_empty() && data.calc.is_empty() && data.duration.is_none() {
         return;
     }
-    let json = serde_json::to_string(data).unwrap_or_default();
-    let escaped = json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    ctl.extra.push(format!("{open}{escaped}</{DATA_EL}>"));
+    let _ = ctl_el::write_json(ctl, DATA_EL, data);
 }
 
 /// Generated paragraphs: the first opens `ctl`, the last closes it.
@@ -2020,6 +2014,18 @@ fn capitalized(t: &str) -> String {
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+/// The results of every exercise by exercise and question (`calc_opts`: the calculations'
+/// options, [`super::calc::options_now`]), as the results summary has them.
+fn answers_now(s: &Session, layout: &Layout, calc_opts: &strix_calc::Options) -> std::collections::HashMap<(usize, u32), Vec<String>> {
+    let mut answers: std::collections::HashMap<(usize, u32), Vec<String>> = std::collections::HashMap::new();
+    for (top, question, text) in super::calc::answers(s, calc_opts) {
+        if let Some(ex) = layout.parts.get(top).and_then(|(x, _)| *x) {
+            answers.entry((ex, question)).or_default().push(text);
+        }
+    }
+    answers
+}
+
 /// Whether the summary writes these results as equations: each one `name = value`, none a
 /// warning (those stay words).
 fn summary_math(found: &[String]) -> bool {
@@ -2240,13 +2246,8 @@ pub(crate) fn update(s: &mut Session) -> bool {
     changed |= items::update(s);
     // The answers: the values of the result equations, by exercise and question.
     let layout = scan(s);
-    let opts = super::calc::options_now(s);
-    let mut answers: std::collections::HashMap<(usize, u32), Vec<String>> = std::collections::HashMap::new();
-    for (top, question, text) in super::calc::answers(s, &opts) {
-        if let Some(ex) = layout.parts.get(top).and_then(|(x, _)| *x) {
-            answers.entry((ex, question)).or_default().push(text);
-        }
-    }
+    let calc_opts = super::calc::options_now(s);
+    let answers = answers_now(s, &layout, &calc_opts);
     // Calculation questions: their result lines.
     changed |= items::result_lines(s, &layout, &answers);
     changed |= stem_items::problem_guides(s, &answers);
@@ -2318,7 +2319,6 @@ pub(crate) fn update(s: &mut Session) -> bool {
         .unwrap_or_else(|| control(TAG_RESULTS, w.results, ControlLock::SdtContentLocked));
     let n = lines.len();
     let mut first = Some(ctl);
-    let calc_opts = super::calc::options_now(s);
     let unit_color = super::calc::unit_color_of(s);
     let mut new: Vec<Paragraph> = lines
         .iter()

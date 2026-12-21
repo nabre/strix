@@ -13,6 +13,7 @@ use wordcraft_doc::props::{Align, Border, Borders, CharProps};
 use wordcraft_doc::table::{Cell, Row, Table};
 use wordcraft_doc::{Block, Paragraph, StoryRef, para_block};
 
+use super::ctl_el;
 use super::{doc_words, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -333,21 +334,13 @@ fn control_of(t: &Table) -> Option<&ContentControl> {
 }
 
 fn read_config(ctl: &ContentControl) -> Config {
-    let open = format!("<{EL}>");
-    let close = format!("</{EL}>");
-    let Some(raw) = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close)) else { return Config::default() };
-    let json = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-    let mut cfg: Config = serde_json::from_str(&json).unwrap_or_default();
+    let mut cfg: Config = ctl_el::read_json(ctl, EL).unwrap_or_default();
     cfg.sanitize();
     cfg
 }
 
 fn write_config(ctl: &mut ContentControl, cfg: &Config) {
-    let open = format!("<{EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    let json = serde_json::to_string(cfg).unwrap_or_default();
-    let escaped = json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    ctl.extra.push(format!("{open}{escaped}</{EL}>"));
+    let _ = ctl_el::write_json(ctl, EL, cfg);
 }
 
 pub(crate) fn tables(s: &Session) -> Vec<usize> {

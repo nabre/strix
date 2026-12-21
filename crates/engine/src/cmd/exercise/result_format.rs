@@ -6,13 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wordcraft_doc::{Block, ContentControl, ControlLock, InlineObject, Paragraph};
 
+use super::ctl_el;
 use super::{Layout, Words, items};
 use crate::cmd::calc::{CalcOverrides, step_param};
 use crate::{CmdError, Session};
 
 pub(super) const TAG: &str = "strix:exercise.resultFormat";
-const OPEN: &str = "<strix:resultFormat>";
-const CLOSE: &str = "</strix:resultFormat>";
+const EL: &str = "strix:resultFormat";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Hash)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -69,9 +69,7 @@ pub(super) fn read(p: &Paragraph) -> Option<Format> {
         if control.tag != TAG {
             return None;
         }
-        let raw = control.extra.iter().find_map(|x| x.strip_prefix(OPEN)?.strip_suffix(CLOSE))?;
-        let json = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-        serde_json::from_str(&json).ok()
+        ctl_el::read(control, EL).and_then(|json| serde_json::from_str(&json).ok())
     })
 }
 
@@ -111,13 +109,11 @@ pub(super) fn write(p: &mut Paragraph, format: Option<&Format>, w: &Words, comma
         p.delete(a, b + wordcraft_doc::para::OBJ.len_utf8()).map_err(|e| CmdError::Failed(e.to_string()))?;
     }
     if let Some(format) = format {
-        let json = serde_json::to_string(format).map_err(|e| CmdError::Failed(e.to_string()))?;
-        let json = json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let end = p.text.len().saturating_sub(items::trailing_block_ends(p) * wordcraft_doc::para::OBJ.len_utf8());
         let at = items::span(p, items::TAG_POINTS).map_or(end, |(a, _)| a.min(end));
         let props = p.props_of_char(at.saturating_sub(1)).clone();
         let mut ctl = ContentControl { tag: TAG.into(), lock: ControlLock::SdtContentLocked, ..Default::default() };
-        ctl.extra.push(format!("{OPEN}{json}{CLOSE}"));
+        ctl_el::write_json(&mut ctl, EL, format).map_err(|e| CmdError::Failed(e.to_string()))?;
         p.insert_object(at, InlineObject::ControlStart { control: Box::new(ctl) }, &props).map_err(|e| CmdError::Failed(e.to_string()))?;
         let inner = at + wordcraft_doc::para::OBJ.len_utf8();
         p.insert_object(inner, InlineObject::ControlEnd, &props).map_err(|e| CmdError::Failed(e.to_string()))?;

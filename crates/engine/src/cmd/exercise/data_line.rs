@@ -15,6 +15,7 @@ use std::sync::Arc;
 use wordcraft_doc::control::ContentControl;
 use wordcraft_doc::{Block, InlineObject, StoryRef};
 
+use super::ctl_el;
 use super::{DataItem, ExerciseData, Layout, Part, TAG_DATA, TAG_EXERCISE, UNIT_MARK, Words, plain, scan, write_data};
 use crate::Session;
 
@@ -148,27 +149,18 @@ const LINES_EL: &str = "strix:dataLines";
 
 /// Marks the data part's control `ctl` with the `lines` it is generated with.
 pub(super) fn mark(ctl: &mut ContentControl, lines: &[(&'static str, String)]) {
-    let open = format!("<{LINES_EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    let json = serde_json::to_string(&texts(lines)).unwrap_or_default();
-    let escaped = json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    ctl.extra.push(format!("{open}{escaped}</{LINES_EL}>"));
+    let _ = ctl_el::write_json(ctl, LINES_EL, &texts(lines));
 }
 
 /// The lines the data part opening at top-level block `from` was generated with (`None` for a
 /// part from before they were kept).
 fn generated_lines(s: &Session, from: usize) -> Option<Vec<String>> {
-    let open = format!("<{LINES_EL}>");
-    let close = format!("</{LINES_EL}>");
     let Some(Block::Para(p)) = s.doc.body.get(from).map(|b| &**b) else { return None };
-    let raw = p.objects.iter().find_map(|o| match o {
-        InlineObject::ControlStart { control } if control.tag == TAG_DATA => {
-            control.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close).map(str::to_string))
-        }
+    let control = p.objects.iter().find_map(|o| match o {
+        InlineObject::ControlStart { control } if control.tag == TAG_DATA && ctl_el::read(control, LINES_EL).is_some() => Some(control),
         _ => None,
     })?;
-    let json = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
-    let lines: Vec<String> = serde_json::from_str(&json).ok()?;
+    let lines: Vec<String> = ctl_el::read_json(control, LINES_EL)?;
     Some(lines.into_iter().take(super::MAX_DATA).collect())
 }
 
@@ -405,5 +397,40 @@ mod tests {
         assert_eq!(d("scala: s = 1:100").symbol, "s");
         // Without descriptions (the Data panel) nothing changes.
         assert_eq!(parse_datum("a = b: c = 3", false).unwrap().symbol, "a");
+    }
+
+    /// Found in review: the kept lines were read back decoding `&lt;`, `&gt;` and `&amp;` only, so
+    /// a line with an apostrophe or quotes stored as entities came back different (and the data
+    /// part looked edited). Written, saved as `.docx` and opened again, or stored with every
+    /// entity, they come back the same.
+    #[test]
+    fn generated_lines_keep_apostrophes_and_quotes() {
+        use wordcraft_doc::Document;
+        use wordcraft_doc::props::CharProps;
+        let lines: Vec<(&'static str, String)> =
+            vec![("h", "Dati".into()), ("d", "l'altezza: h = 2 m".into()), ("d", "il \"lato\" & <b>: b = 3 m".into())];
+        let want = texts(&lines);
+        let session = |ctl: ContentControl| {
+            let mut s = Session::new(Document::from_text("x"));
+            if let Some(Block::Para(p)) = s.doc.body.get_mut(0).map(Arc::make_mut) {
+                let props = CharProps::default();
+                p.insert_object(0, InlineObject::ControlStart { control: Box::new(ctl) }, &props).unwrap();
+                p.insert_object(p.text.len(), InlineObject::ControlEnd, &props).unwrap();
+            }
+            s
+        };
+        let mut ctl = ContentControl { tag: TAG_DATA.into(), ..Default::default() };
+        mark(&mut ctl, &lines);
+        let s = session(ctl.clone());
+        assert_eq!(generated_lines(&s, 0), Some(want.clone()));
+        let bytes = crate::io::save_bytes("d.docx", &s.doc).unwrap();
+        let s2 = Session::new(crate::io::open_bytes("d.docx", &bytes).unwrap());
+        assert_eq!(generated_lines(&s2, 0), Some(want.clone()));
+        // Stored by a writer that escapes quotes too.
+        for x in &mut ctl.extra {
+            *x = x.replace('\'', "&apos;").replace('"', "&quot;");
+        }
+        assert!(ctl.extra.iter().any(|x| x.contains("&apos;") && x.contains("&quot;")), "{:?}", ctl.extra);
+        assert_eq!(generated_lines(&session(ctl), 0), Some(want));
     }
 }

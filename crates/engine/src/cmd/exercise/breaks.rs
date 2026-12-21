@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use wordcraft_doc::control::ContentControl;
 use wordcraft_doc::{Block, InlineObject};
 
+use super::ctl_el;
 use super::{Layout, TAG_EXERCISE, scan, update};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -32,18 +33,16 @@ pub(crate) struct Breaks {
 
 /// The breaks kept on an exercise control.
 pub(crate) fn read(ctl: &ContentControl) -> Breaks {
-    let open = format!("<{EL} ");
-    let Some(el) = ctl.extra.iter().find(|x| x.starts_with(&open)) else { return Breaks::default() };
-    let on = |name: &str| el.contains(&format!("{name}=\"1\""));
+    let on = |name: &str| ctl_el::attr(ctl, EL, name).as_deref() == Some("1");
     Breaks { exercise: on("exercise"), solution: on("solution") }
 }
 
 /// Keep `b` on an exercise control (nothing when both are off).
 pub(crate) fn write(ctl: &mut ContentControl, b: Breaks) {
-    let open = format!("<{EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if b != Breaks::default() {
-        ctl.extra.push(format!("<{EL} exercise=\"{}\" solution=\"{}\"/>", u8::from(b.exercise), u8::from(b.solution)));
+    if b == Breaks::default() {
+        ctl_el::remove(ctl, EL);
+    } else {
+        ctl_el::write_attrs(ctl, EL, &[("exercise", u8::from(b.exercise).to_string()), ("solution", u8::from(b.solution).to_string())]);
     }
 }
 

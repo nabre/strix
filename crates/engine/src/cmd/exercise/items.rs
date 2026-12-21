@@ -41,6 +41,7 @@ use wordcraft_doc::para::{OBJ, PTabAlign, PTabBase};
 use wordcraft_doc::props::{CharProps, NumRef, Rgb};
 use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
+use super::ctl_el;
 use super::{Layout, MAX_QUESTIONS, STYLE_QUESTION, TAG_EXERCISE, TAG_QUESTIONS, control, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
@@ -125,20 +126,14 @@ impl Kind {
 
 /// The kind kept on an exercise control.
 pub(crate) fn read_kind(ctl: &ContentControl) -> Kind {
-    let open = format!("<{KIND_EL} ");
-    ctl.extra
-        .iter()
-        .find(|x| x.starts_with(&open))
-        .and_then(|el| el.split_once("val=\"")?.1.split_once('"').map(|(v, _)| v.to_string()))
-        .and_then(|v| Kind::parse(&v))
-        .unwrap_or_default()
+    ctl_el::attr(ctl, KIND_EL, "val").and_then(|v| Kind::parse(&v)).unwrap_or_default()
 }
 
 fn write_kind(ctl: &mut ContentControl, k: Kind) {
-    let open = format!("<{KIND_EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if k != Kind::Problem {
-        ctl.extra.push(format!("<{KIND_EL} val=\"{}\"/>", k.name()));
+    if k == Kind::Problem {
+        ctl_el::remove(ctl, KIND_EL);
+    } else {
+        ctl_el::write_attrs(ctl, KIND_EL, &[("val", k.name().to_string())]);
     }
 }
 
@@ -319,19 +314,11 @@ impl Answer {
 }
 
 pub(super) fn read_answer(ctl: &ContentControl) -> Answer {
-    let open = format!("<{ANSWER_EL}>");
-    let close = format!("</{ANSWER_EL}>");
-    let Some(raw) = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close)) else { return Answer::default() };
-    let json = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-    serde_json::from_str::<Answer>(&json).unwrap_or_default().sanitized()
+    ctl_el::read_json::<Answer>(ctl, ANSWER_EL).unwrap_or_default().sanitized()
 }
 
 fn write_answer(ctl: &mut ContentControl, a: &Answer) {
-    let open = format!("<{ANSWER_EL}>");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    let json = serde_json::to_string(a).unwrap_or_default();
-    let escaped = json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    ctl.extra.push(format!("{open}{escaped}</{ANSWER_EL}>"));
+    let _ = ctl_el::write_json(ctl, ANSWER_EL, a);
 }
 
 /// An inline control (`block` off).
@@ -361,18 +348,13 @@ pub(super) fn is_correct(c: &ContentControl) -> bool {
 }
 
 fn read_points_ctl(ctl: &ContentControl) -> Option<f64> {
-    let open = format!("<{POINTS_EL} ");
-    let el = ctl.extra.iter().find(|x| x.starts_with(&open))?;
-    let (_, rest) = el.split_once("val=\"")?;
-    let (raw, _) = rest.split_once('"')?;
-    raw.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS))
+    ctl_el::attr(ctl, POINTS_EL, "val")?.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS))
 }
 
 fn write_points_ctl(ctl: &mut ContentControl, pts: Option<f64>) {
-    let open = format!("<{POINTS_EL} ");
-    ctl.extra.retain(|x| !x.starts_with(&open));
-    if let Some(v) = pts.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)) {
-        ctl.extra.push(format!("<{POINTS_EL} val=\"{v}\"/>"));
+    match pts.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, MAX_POINTS)) {
+        Some(v) => ctl_el::write_attrs(ctl, POINTS_EL, &[("val", v.to_string())]),
+        None => ctl_el::remove(ctl, POINTS_EL),
     }
 }
 
@@ -1762,6 +1744,54 @@ pub(crate) fn total(s: &Session, layout: &Layout, e: usize) -> Option<f64> {
     (!pts.is_empty()).then(|| pts.iter().sum()).filter(|v: &f64| v.is_finite())
 }
 
+/// A quiz question's answer, by its kind, for the parts that list the answers (the results
+/// summary, the results table, the teacher key's synoptic table), each writing it its own way.
+pub(super) enum QuizAnswer<'a> {
+    /// A multiple choice's correct options (`A, C`, a true/false's column `V`); empty when none is.
+    Letters(String),
+    /// A calculation's results, as the result equations give them (possibly none).
+    Results(&'a [String]),
+    /// A text to complete: its hidden words, in order (possibly none).
+    Words(Vec<String>),
+    /// The rows' letters in the right order.
+    Ordering(String),
+    /// An open answer.
+    Open,
+    /// Nothing to give: a multiple choice without its answer, a drawing, a worked answer, a
+    /// matching, an ordering without rows.
+    None,
+}
+
+/// The answer of question `k` (`item`) of exercise `e`; `answers` are the results by exercise and
+/// question ([`super::answers_now`]).
+pub(super) fn quiz_answer<'a>(
+    s: &Session,
+    layout: &Layout,
+    e: usize,
+    k: usize,
+    item: &Item,
+    answers: &'a std::collections::HashMap<(usize, u32), Vec<String>>,
+) -> QuizAnswer<'a> {
+    match item.settings.mode {
+        Mode::Choice => match item.answer {
+            Some(r) => QuizAnswer::Letters(correct_letters(s, r, item.settings.true_false, super::exercise_words(s, layout, e)).join(", ")),
+            None => QuizAnswer::None,
+        },
+        Mode::Calc => {
+            let n = u32::try_from(k + 1).unwrap_or(u32::MAX);
+            QuizAnswer::Results(answers.get(&(e, n)).map(Vec::as_slice).unwrap_or_default())
+        }
+        Mode::Open => QuizAnswer::Open,
+        Mode::Cloze => QuizAnswer::Words(hidden_words(s, (item.question, item.answer.map_or(item.question, |(_, b)| b)))),
+        Mode::Ordering => layout
+            .exercises
+            .get(e)
+            .and_then(|x| super::stem_items::ordering::summary(&item.settings.items, &x.data, e, k))
+            .map_or(QuizAnswer::None, QuizAnswer::Ordering),
+        Mode::Drawing | Mode::Worked | Mode::Matching => QuizAnswer::None,
+    }
+}
+
 /// What a quiz gives the results summary: for each multiple-choice question, its letter and the
 /// correct options (`b) A, C`, a true/false's column `V`); for each calculation, its result
 /// (`c) A = 15 cm²`, from `answers`, or `none` when it has none); an open answer says it is one
@@ -1782,35 +1812,23 @@ pub(super) fn summary_lines(
         .enumerate()
         .filter_map(|(k, it)| {
             let mut equations = Vec::new();
-            let shown = match it.settings.mode {
-                Mode::Choice => {
-                    let right = correct_letters(s, it.answer?, it.settings.true_false, w);
-                    if right.is_empty() { "—".to_string() } else { right.join(", ") }
+            let shown = match quiz_answer(s, layout, e, k, it, answers) {
+                QuizAnswer::Letters(right) if right.is_empty() => "—".to_string(),
+                QuizAnswer::Letters(right) => right,
+                QuizAnswer::Results([]) => none.to_string(),
+                // Written as equations (subscripts, upright units), like the calculations.
+                QuizAnswer::Results(v) if super::summary_math(v) => {
+                    equations = v.to_vec();
+                    String::new()
                 }
-                Mode::Calc => {
-                    let n = u32::try_from(k + 1).unwrap_or(u32::MAX);
-                    match answers.get(&(e, n)).filter(|v| !v.is_empty()) {
-                        // Written as equations (subscripts, upright units), like the calculations.
-                        Some(v) if super::summary_math(v) => {
-                            equations.clone_from(v);
-                            String::new()
-                        }
-                        Some(v) => v.join("; "),
-                        None => none.to_string(),
-                    }
-                }
-                Mode::Open => w.open_answer.to_string(),
+                QuizAnswer::Results(v) => v.join("; "),
+                QuizAnswer::Open => w.open_answer.to_string(),
                 // A text to complete: its hidden words.
-                Mode::Cloze => {
-                    let words = hidden_words(s, (it.question, it.answer.map_or(it.question, |(_, b)| b)));
-                    if words.is_empty() {
-                        return None;
-                    }
-                    words.join(", ")
-                }
+                QuizAnswer::Words(words) if words.is_empty() => return None,
+                QuizAnswer::Words(words) => words.join(", "),
                 // The rows' letters in the right order.
-                Mode::Ordering => super::stem_items::ordering::summary(&it.settings.items, &layout.exercises.get(e)?.data, e, k)?,
-                Mode::Drawing | Mode::Worked | Mode::Matching => return None,
+                QuizAnswer::Ordering(order) => order,
+                QuizAnswer::None => return None,
             };
             let label = labels.get(k).cloned().unwrap_or_default();
             let text = match (lone, shown.is_empty()) {
@@ -1823,8 +1841,8 @@ pub(super) fn summary_lines(
         .collect()
 }
 
-/// The words hidden in the blocks `a..=b`, in order.
-fn hidden_words(s: &Session, (a, b): (usize, usize)) -> Vec<String> {
+/// The words hidden in the blocks `a..=b` (a text to complete), in order.
+pub(super) fn hidden_words(s: &Session, (a, b): (usize, usize)) -> Vec<String> {
     (a..=b)
         .filter_map(|i| s.doc.body.get(i)?.as_para())
         .flat_map(|p| {
@@ -1893,11 +1911,12 @@ fn state(s: &Session, e: usize) -> Value {
     let current = (super::exercise_at_caret(s) == Some(e)).then(|| question_at_caret(s, &layout, e)).flatten().map(|q| q + 1);
     let mut calc_answers: std::collections::HashMap<u32, String> = Default::default();
     if !ex.kind.quiz() || its.iter().any(|it| it.settings.mode == Mode::Calc) {
-        for (top, qn, text) in super::super::calc::answers(s, &super::super::calc::options_now(s)) {
-            if layout.parts.get(top).and_then(|(x, _)| *x) == Some(e) {
-                calc_answers.insert(qn, text);
-            }
-        }
+        // Each question's last result.
+        calc_answers = super::answers_now(s, &layout, &super::super::calc::options_now(s))
+            .into_iter()
+            .filter(|((x, _), _)| *x == e)
+            .filter_map(|((_, qn), v)| Some((qn, v.into_iter().last()?)))
+            .collect();
     }
     if !(ex.kind.quiz() || its.iter().any(|i| i.answer.is_some())) {
         let list: Vec<Value> = if ex.no_questions {

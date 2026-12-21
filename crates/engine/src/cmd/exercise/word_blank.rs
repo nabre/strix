@@ -19,6 +19,7 @@ use wordcraft_doc::props::{CharProps, Rgb, TextColor};
 use wordcraft_doc::styles::{Style, StyleKind};
 use wordcraft_doc::{Block, InlineObject, Paragraph, Pos, StoryRef};
 
+use super::ctl_el;
 use super::items::{Mode, TAG_ITEM};
 use super::stem_items::TAG_BLANK;
 use crate::{CmdError, CmdResult, Selection, Session};
@@ -95,9 +96,7 @@ pub(crate) fn read(ctl: &ContentControl) -> Option<String> {
     if ctl.tag != TAG_BLANK {
         return None;
     }
-    let (open, close) = (format!("<{EL}>"), format!("</{EL}>"));
-    let raw = ctl.extra.iter().find_map(|x| x.strip_prefix(&open)?.strip_suffix(&close))?;
-    let w = clean(&raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"));
+    let w = clean(&ctl_el::read(ctl, EL)?);
     (!w.is_empty()).then_some(w)
 }
 
@@ -107,8 +106,7 @@ fn make(word: &str) -> ContentControl {
     ctl.title = TITLE.into();
     ctl.block = false;
     ctl.lock = ControlLock::ContentLocked;
-    let escaped = word.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    ctl.extra.push(format!("<{EL}>{escaped}</{EL}>"));
+    ctl_el::write(&mut ctl, EL, word);
     ctl
 }
 
