@@ -26,10 +26,11 @@ use wordcraft_doc::control::ControlLock;
 use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::Align;
 use wordcraft_doc::table::{Row as TableRow, Table};
-use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
+use wordcraft_doc::{Block, Paragraph, StoryRef, para_block};
 
-use super::results_table::{self, MAX_ROWS, TAG_RESULTS_TABLE, cell, headings, shift_inserted, shift_removed};
-use super::{Layout, Part, STYLE_HEADING, control, doc_words, items, numbering, pack, para, scan};
+use super::locked_table::{heading_text, shape, shown, table_width, tagged, tagged_at, well_formed};
+use super::results_table::{self, TAG_RESULTS_TABLE, cell, headings, shift_inserted, shift_removed};
+use super::{Layout, Part, STYLE_HEADING, control, doc_words, items, numbering, opener, opener_in, pack, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
 /// The tag of the summary's content control.
@@ -50,24 +51,6 @@ struct Line {
 /// heading paragraph and its closing paragraph), in order.
 fn blocks(s: &Session) -> Vec<(usize, usize)> {
     tagged(s, TAG_VARIANT_SUMMARY)
-}
-
-/// The top-level controls tagged `tag`: their first and last top-level block.
-fn tagged(s: &Session, tag: &str) -> Vec<(usize, usize)> {
-    s.doc
-        .control_ranges(StoryRef::Body)
-        .into_iter()
-        .filter(|r| r.control.tag == tag && r.start.path.0.len() == 1 && r.end.path.0.len() == 1)
-        .filter_map(|r| Some((*r.start.path.0.first()? as usize, *r.end.path.0.first()? as usize)))
-        .collect()
-}
-
-/// Whether `(from, to)` is laid out as Strix makes it: heading, table, closing paragraph.
-fn well_formed(s: &Session, (from, to): (usize, usize)) -> bool {
-    to == from + 2
-        && matches!(s.doc.body.get(from).map(|b| &**b), Some(Block::Para(_)))
-        && matches!(s.doc.body.get(from + 1).map(|b| &**b), Some(Block::Table(_)))
-        && matches!(s.doc.body.get(to).map(|b| &**b), Some(Block::Para(_)))
 }
 
 /// Whether the document has a summary by variant.
@@ -92,11 +75,6 @@ fn heading(w: &super::words::Words) -> &'static str {
         "Aufgabe" => "Übersicht nach Variante",
         _ => "Summary by variant",
     }
-}
-
-/// The heading paragraph's own text (after the control's start marker).
-fn heading_text(p: &Paragraph) -> String {
-    p.text.chars().filter(|&c| c != OBJ).collect::<String>().trim().to_string()
 }
 
 /// The variants' names, one per column: the assessment pack's (the longest list of variants in
@@ -144,13 +122,7 @@ fn split(s: &mut Session, i: usize, off: usize) -> Option<Paragraph> {
 /// comes before its start marker in the heading become paragraphs of their own, so taking the
 /// summary away, moving it or hiding it touches nothing else. Whether anything moved.
 fn detach(s: &mut Session) -> bool {
-    let ranges: Vec<(usize, usize, usize, usize)> = s
-        .doc
-        .control_ranges(StoryRef::Body)
-        .into_iter()
-        .filter(|r| r.control.tag == TAG_VARIANT_SUMMARY && r.start.path.0.len() == 1 && r.end.path.0.len() == 1)
-        .filter_map(|r| Some((*r.start.path.0.first()? as usize, r.start.off, *r.end.path.0.first()? as usize, r.end.off)))
-        .collect();
+    let ranges = tagged_at(s, TAG_VARIANT_SUMMARY);
     let mut changed = false;
     // From the last, so the paragraphs put in leave the earlier summaries where they are.
     for (from, start, to, end) in ranges.into_iter().rev() {
@@ -168,7 +140,7 @@ fn detach(s: &mut Session) -> bool {
             && let Some(tail) = split(s, from, start)
         {
             // The heading as Strix makes it, its control kept; the text before it keeps its paragraph.
-            let ctl = opener(&tail).unwrap_or_else(new_control);
+            let ctl = opener_in(&tail, TAG_VARIANT_SUMMARY).unwrap_or_else(new_control);
             let heading = para(STYLE_HEADING, heading(doc_words(s)), vec![ctl], 0, None);
             s.doc.body.insert((from + 1).min(s.doc.body.len()), para_block(heading));
             changed = true;
@@ -282,20 +254,10 @@ fn merge(all: &[Option<Vec<Vec<results_table::Row>>>]) -> Vec<Line> {
     out
 }
 
-/// The rows a table shows and how many it leaves out: all of them up to [`MAX_ROWS`], else one
-/// row fewer, the last row counting the rest.
-fn shown(lines: &[Line]) -> (&[Line], usize) {
-    if lines.len() <= MAX_ROWS {
-        return (lines, 0);
-    }
-    let keep = MAX_ROWS - 1;
-    (lines.get(..keep).unwrap_or(lines), lines.len() - keep)
-}
-
 /// The table for `lines` (and a last row counting the `omitted` ones) under the columns `names`,
 /// `width` points wide, headed in the words `w`; each exercise's label (`labels`) on its first row.
 fn build(names: &[String], lines: &[Line], omitted: usize, labels: &[String], w: &super::words::Words, width: f32) -> Table {
-    let width = if width.is_finite() { width.clamp(72.0, 2000.0) } else { 450.0 };
+    let width = table_width(width);
     let n = names.len().max(1) as f32;
     // Exercise, question, symbol, the variants sharing what is left, unit.
     let mut grid = vec![width * 0.14, width * 0.1, width * 0.12];
@@ -340,18 +302,6 @@ fn build(names: &[String], lines: &[Line], omitted: usize, labels: &[String], w:
     t
 }
 
-/// What a rebuild would change in a table: each cell's text (equations by their linear text).
-fn shape(t: &Table) -> (Vec<Vec<String>>, usize) {
-    let rows = t
-        .rows
-        .iter()
-        .map(|r| {
-            r.cells.iter().map(|c| c.blocks.iter().filter_map(|b| b.as_para()).map(Paragraph::plain_text).collect::<Vec<_>>().join(" ")).collect()
-        })
-        .collect();
-    (rows, t.grid.len())
-}
-
 /// The table of the document as it is now, `width` points wide.
 fn table_now(s: &Session, width: f32) -> Table {
     let (names, all) = lines(s);
@@ -360,14 +310,6 @@ fn table_now(s: &Session, width: f32) -> Table {
     let num = numbering::current(s);
     let labels: Vec<String> = (0..layout.exercises.len()).map(|e| num.label(e)).collect();
     build(&names, kept, omitted, &labels, doc_words(s), width)
-}
-
-/// The control opening in paragraph `p`, if it is the summary's.
-fn opener(p: &Paragraph) -> Option<wordcraft_doc::control::ContentControl> {
-    p.objects.iter().find_map(|o| match o {
-        InlineObject::ControlStart { control } if control.tag == TAG_VARIANT_SUMMARY => Some((**control).clone()),
-        _ => None,
-    })
 }
 
 /// A new summary's control: its content can't be edited.
@@ -419,7 +361,7 @@ fn place(s: &mut Session, on: bool) -> bool {
         if let Some(Block::Para(p)) = s.doc.body.get(at).map(|b| &**b)
             && heading_text(p) != title
         {
-            let ctl = opener(p).unwrap_or_else(new_control);
+            let ctl = opener(s, at, TAG_VARIANT_SUMMARY).unwrap_or_else(new_control);
             let mut np = para(STYLE_HEADING, title, vec![ctl], 0, None);
             np.props = p.props.clone();
             if let Some(b) = s.doc.body.get_mut(at) {
@@ -505,6 +447,7 @@ mod tests {
     use serde_json::{Value, json};
     use wordcraft_doc::{Block, Document};
 
+    use super::results_table::MAX_ROWS;
     use super::*;
 
     fn run(s: &mut Session, id: &str, v: Value) -> Value {

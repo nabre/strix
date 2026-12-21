@@ -369,10 +369,7 @@ fn collapse(s: &mut Session, it: &Item, shown: bool, w: &Words) -> bool {
             return false;
         }
         if i == a {
-            answer = p.objects.iter().find_map(|o| match o {
-                InlineObject::ControlStart { control } if control.tag == TAG_ANSWER => Some((**control).clone()),
-                _ => None,
-            });
+            answer = super::opener_in(p, TAG_ANSWER);
         }
         let Some(mut c) = span(p, TAG_BOX).and_then(|(x, _)| control_at(p, x)).cloned() else { return false };
         let text = items::choice_text(p);

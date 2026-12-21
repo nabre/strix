@@ -53,6 +53,7 @@ mod guard;
 mod items;
 mod items_ext;
 mod language;
+mod locked_table;
 mod numbering;
 mod own_lists;
 mod pack;
@@ -1905,12 +1906,17 @@ fn replace(s: &mut Session, from: usize, to: usize, new: Vec<Paragraph>) -> bool
 /// The opening control of the paragraph at top-level block `i` with tag `tag`.
 fn opener(s: &Session, i: usize, tag: &str) -> Option<ContentControl> {
     match s.doc.body.get(i).map(|b| &**b) {
-        Some(Block::Para(p)) => p.objects.iter().find_map(|o| match o {
-            InlineObject::ControlStart { control } if control.tag == tag => Some((**control).clone()),
-            _ => None,
-        }),
+        Some(Block::Para(p)) => opener_in(p, tag),
         _ => None,
     }
+}
+
+/// The opening control of paragraph `p` with tag `tag`.
+fn opener_in(p: &Paragraph, tag: &str) -> Option<ContentControl> {
+    p.objects.iter().find_map(|o| match o {
+        InlineObject::ControlStart { control } if control.tag == tag => Some((**control).clone()),
+        _ => None,
+    })
 }
 
 /// Exercises made before the title had a control of its own showed the title's placeholder on

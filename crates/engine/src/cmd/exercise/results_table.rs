@@ -33,7 +33,8 @@ use wordcraft_doc::{Block, InlineObject, Paragraph, StoryRef, para_block};
 
 use super::expected;
 use super::items::{self, Mode};
-use super::{Layout, Part, STYLE_HEADING, TAG_EXERCISE, control, exercise_at_caret, exercise_words, para, scan};
+use super::locked_table::{heading_text, shape, shown, table_width, tagged, well_formed};
+use super::{Layout, Part, STYLE_HEADING, TAG_EXERCISE, control, exercise_at_caret, exercise_words, opener, para, scan};
 use crate::{CmdError, CmdResult, Session, p};
 
 /// The tag of the table's content control.
@@ -118,20 +119,7 @@ fn set_on(s: &mut Session, start: usize, on: bool) -> Result<(), CmdError> {
 /// The results tables of the body: the first and last top-level block of each one's control
 /// (its heading paragraph and its closing paragraph), in order.
 fn blocks(s: &Session) -> Vec<(usize, usize)> {
-    s.doc
-        .control_ranges(StoryRef::Body)
-        .into_iter()
-        .filter(|r| r.control.tag == TAG_RESULTS_TABLE && r.start.path.0.len() == 1 && r.end.path.0.len() == 1)
-        .filter_map(|r| Some((*r.start.path.0.first()? as usize, *r.end.path.0.first()? as usize)))
-        .collect()
-}
-
-/// Whether `(from, to)` is a results table as Strix makes it: heading, table, closing paragraph.
-fn well_formed(s: &Session, (from, to): (usize, usize)) -> bool {
-    to == from + 2
-        && matches!(s.doc.body.get(from).map(|b| &**b), Some(Block::Para(_)))
-        && matches!(s.doc.body.get(from + 1).map(|b| &**b), Some(Block::Table(_)))
-        && matches!(s.doc.body.get(to).map(|b| &**b), Some(Block::Para(_)))
+    tagged(s, TAG_RESULTS_TABLE)
 }
 
 /// The heading over the table, in the exercise's language (told by its words).
@@ -142,19 +130,6 @@ fn heading(w: &super::words::Words) -> &'static str {
         "Aufgabe" => "Ergebnistabelle",
         _ => "Results table",
     }
-}
-
-/// The heading paragraph's own text (after the control's start marker).
-fn heading_text(p: &Paragraph) -> String {
-    p.text.chars().filter(|&c| c != OBJ).collect::<String>().trim().to_string()
-}
-
-/// The control opening in paragraph `p`, if it is the results table's.
-fn opener(p: &Paragraph) -> Option<ContentControl> {
-    p.objects.iter().find_map(|o| match o {
-        InlineObject::ControlStart { control } if control.tag == TAG_RESULTS_TABLE => Some((**control).clone()),
-        _ => None,
-    })
 }
 
 /// The last top-level block of exercise `e`.
@@ -306,16 +281,6 @@ pub(super) fn rows(s: &Session, layout: &Layout, e: usize, answers: &HashMap<(us
     out
 }
 
-/// The rows a table shows and how many results it leaves out: all of them up to [`MAX_ROWS`],
-/// else one row fewer, the last row counting the rest.
-fn shown(rows: &[Row]) -> (&[Row], usize) {
-    if rows.len() <= MAX_ROWS {
-        return (rows, 0);
-    }
-    let keep = MAX_ROWS - 1;
-    (rows.get(..keep).unwrap_or(rows), rows.len() - keep)
-}
-
 /// The column headings in the exercise's language (told by its words).
 pub(super) fn headings(w: &super::words::Words) -> [&'static str; 4] {
     match w.exercise {
@@ -346,7 +311,7 @@ pub(super) fn cell(text: &str, align: Align, bold: bool, math: bool, width: f32)
 /// The table for `rows` (and a last row counting the `omitted` results), `width` points wide,
 /// headed in the words `w`.
 fn build(rows: &[Row], omitted: usize, w: &super::words::Words, width: f32) -> Table {
-    let width = if width.is_finite() { width.clamp(72.0, 2000.0) } else { 450.0 };
+    let width = table_width(width);
     let checked = rows.iter().any(|r| r.matches.is_some());
     let fractions: &[f32] = if checked { &[0.16, 0.20, 0.29, 0.21, 0.14] } else { &[0.16, 0.22, 0.36, 0.26] };
     let grid: Vec<f32> = fractions.iter().map(|f| width * f).collect();
@@ -401,18 +366,6 @@ fn build(rows: &[Row], omitted: usize, w: &super::words::Words, width: f32) -> T
     t.grid = grid;
     t.rows = out;
     t
-}
-
-/// What a rebuild would change in a table: each cell's text (equations by their linear text).
-fn shape(t: &Table) -> (Vec<Vec<String>>, usize) {
-    let rows = t
-        .rows
-        .iter()
-        .map(|r| {
-            r.cells.iter().map(|c| c.blocks.iter().filter_map(|b| b.as_para()).map(Paragraph::plain_text).collect::<Vec<_>>().join(" ")).collect()
-        })
-        .collect();
-    (rows, t.grid.len())
 }
 
 /// A new table's control: its content can't be edited; deleted whole, it comes back while its
@@ -477,7 +430,7 @@ pub(super) fn update(s: &mut Session, answers: &HashMap<(usize, u32), Vec<String
             if let Some(Block::Para(p)) = s.doc.body.get(at).map(|b| &**b)
                 && heading_text(p) != title
             {
-                let ctl = opener(p).unwrap_or_else(new_control);
+                let ctl = opener(s, at, TAG_RESULTS_TABLE).unwrap_or_else(new_control);
                 let mut np = para(STYLE_HEADING, title, vec![ctl], 0, None);
                 np.props = p.props.clone();
                 if let Some(b) = s.doc.body.get_mut(at) {
