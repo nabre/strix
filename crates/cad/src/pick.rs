@@ -149,7 +149,7 @@ impl Drawing {
                 if crate::select::point_in_polygon(p, t) {
                     0.0
                 } else {
-                    (0..3).map(|j| crate::select::seg_dist(p, t[j], t[(j + 1) % 3])).fold(f64::INFINITY, f64::min)
+                    (0..3).map(|j| crate::geom::seg_dist(p, t[j], t[(j + 1) % 3])).fold(f64::INFINITY, f64::min)
                 }
             })
             .fold(f64::INFINITY, f64::min)

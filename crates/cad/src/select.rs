@@ -5,7 +5,7 @@
 //! object of it, like AutoCAD's Quick Properties).
 
 use crate::MAX_LAYERS;
-use crate::geom::Pt;
+use crate::geom::{Pt, seg_dist};
 use crate::kernel::{Curve, curves, intersect};
 use crate::model::{Dash, Drawing, Entity, Kind, Layer, Stroke};
 
@@ -197,17 +197,6 @@ fn entity_distance(d: &Drawing, e: &crate::Entity, p: Pt) -> f64 {
             _ => line.windows(2).map(|w| seg_dist(p, w[0], w[1])).fold(f64::INFINITY, f64::min),
         })
         .fold(f64::INFINITY, f64::min)
-}
-
-/// Distance from `p` to segment `a`–`b`.
-pub(crate) fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
-    let ab = b.minus(a);
-    let l2 = ab.x * ab.x + ab.y * ab.y;
-    if l2 == 0.0 {
-        return p.minus(a).len();
-    }
-    let t = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / l2).clamp(0.0, 1.0);
-    p.minus(a.plus(ab.scale(t))).len()
 }
 
 impl Drawing {

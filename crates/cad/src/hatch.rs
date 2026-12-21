@@ -63,8 +63,8 @@ pub(crate) fn fill(loops: &[Vec<Pt>], pattern: Pattern, angle: f64, spacing: f64
     for f in families {
         let dir = Pt::new((angle + f.angle).to_radians().cos(), (angle + f.angle).to_radians().sin());
         let n = dir.left();
-        let across = |p: Pt| p.x * n.x + p.y * n.y;
-        let along = |p: Pt| p.x * dir.x + p.y * dir.y;
+        let across = |p: Pt| p.dot(n);
+        let along = |p: Pt| p.dot(dir);
         let (lo, hi) = edges.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, _)| (lo.min(across(*a)), hi.max(across(*a))));
         // Bounded before it starts: the spacing widens so the lines and their edge tests fit.
         let allowed = (MAX_SEGMENTS / families.len()).min(MAX_WORK / edges.len().max(1)).max(1);

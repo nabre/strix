@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use strix_cad::{ConstraintKind, Drawing, Kind, Pt};
+use strix_cad::{ConstraintKind, Drawing, Kind, Pt, seg_dist};
 
 use super::{CadEditor, Tool, View};
 use crate::WordApp;
@@ -464,13 +464,6 @@ fn parts(d: &Drawing, i: usize) -> Vec<(String, Geo)> {
         Kind::Text { p, .. } | Kind::Level { p, .. } => vec![part("p", Geo::Point(p.pt()))],
         Kind::Angle { .. } | Kind::Strip { .. } | Kind::Hatch { .. } => Vec::new(),
     }
-}
-
-fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
-    let ab = b.minus(a);
-    let l2 = ab.x * ab.x + ab.y * ab.y;
-    let t = if l2 > 0.0 { ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / l2 } else { 0.0 };
-    p.minus(a.plus(ab.scale(t.clamp(0.0, 1.0)))).len()
 }
 
 /// Whether `deg` is within an arc from `start` counter-clockwise to `end`.

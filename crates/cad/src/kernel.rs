@@ -76,14 +76,6 @@ pub enum Curve {
     },
 }
 
-fn dot(a: Pt, b: Pt) -> f64 {
-    a.x * b.x + a.y * b.y
-}
-
-fn cross(a: Pt, b: Pt) -> f64 {
-    a.x * b.y - a.y * b.x
-}
-
 /// How far `p` is from the origin along the farther axis.
 fn reach_of(p: Pt) -> f64 {
     p.x.abs().max(p.y.abs())
@@ -103,12 +95,12 @@ pub fn direction(v: Pt) -> f64 {
 /// The angle between directions `u` and `v`, radians in [0, π]: `atan2(|u×v|, u·v)`, exact to
 /// rounding at every angle (`acos` of the dot product is not, near 0 and π).
 pub fn angle_between(u: Pt, v: Pt) -> f64 {
-    cross(u, v).abs().atan2(dot(u, v))
+    u.cross(v).abs().atan2(u.dot(v))
 }
 
 /// The counter-clockwise angle from direction `u` to `v`, radians in [0, 2π).
 pub fn angle_ccw(u: Pt, v: Pt) -> f64 {
-    norm_angle(cross(u, v).atan2(dot(u, v)))
+    norm_angle(u.cross(v).atan2(u.dot(v)))
 }
 
 /// The point at `angle` radians and distance `r` from `c`.
@@ -176,11 +168,11 @@ impl Curve {
         match *self {
             Curve::Seg { a, b } => {
                 let d = b.minus(a);
-                let l2 = dot(d, d);
+                let l2 = d.dot(d);
                 if l2 == 0.0 {
                     return p.minus(a).len() <= tol;
                 }
-                let t = dot(p.minus(a), d) / l2;
+                let t = p.minus(a).dot(d) / l2;
                 let slack = tol / l2.sqrt();
                 (-slack..=1.0 + slack).contains(&t)
             }
@@ -235,11 +227,11 @@ impl Curve {
         match *self {
             Curve::Seg { a, b } => {
                 let d = b.minus(a);
-                let l2 = dot(d, d);
+                let l2 = d.dot(d);
                 if l2 == 0.0 {
                     return a;
                 }
-                a.plus(d.scale((dot(p.minus(a), d) / l2).clamp(0.0, 1.0)))
+                a.plus(d.scale((p.minus(a).dot(d) / l2).clamp(0.0, 1.0)))
             }
             Curve::Circle { c, r } => {
                 let v = p.minus(c);
@@ -269,11 +261,11 @@ impl Curve {
         let out = match *self {
             Curve::Seg { a, b } => {
                 let d = b.minus(a);
-                let l2 = dot(d, d);
+                let l2 = d.dot(d);
                 if l2 == 0.0 {
                     return Vec::new();
                 }
-                vec![a.plus(d.scale(dot(p.minus(a), d) / l2))]
+                vec![a.plus(d.scale(p.minus(a).dot(d) / l2))]
             }
             Curve::Circle { c, r } | Curve::Arc { c, r, .. } => {
                 let v = p.minus(c);
@@ -363,15 +355,15 @@ pub fn line_line(a1: Pt, a2: Pt, b1: Pt, b2: Pt) -> Option<(Pt, f64, f64)> {
     if la == 0.0 || lb == 0.0 {
         return None;
     }
-    let den = cross(da, db);
+    let den = da.cross(db);
     // Parallel when |sin θ| ≤ PARALLEL_SIN: the crossing would be farther than the
     // geometry by more than 1e12 times its size.
     if den.abs() <= la * lb * PARALLEL_SIN {
         return None;
     }
     let w = b1.minus(a1);
-    let t = cross(w, db) / den;
-    let u = cross(w, da) / den;
+    let t = w.cross(db) / den;
+    let u = w.cross(da) / den;
     Some((a1.plus(da.scale(t)), t, u))
 }
 
@@ -385,7 +377,7 @@ fn line_circle(p: Pt, q: Pt, c: Pt, r: f64, tol: f64) -> Vec<Pt> {
     }
     let u = d.scale(1.0 / l);
     // Centred: the foot of the perpendicular from the centre, then ± the half chord.
-    let foot = p.plus(u.scale(dot(c.minus(p), u)));
+    let foot = p.plus(u.scale(c.minus(p).dot(u)));
     let h = foot.minus(c).len();
     if (h - r).abs() <= tol {
         return vec![if h > 0.0 { c.plus(foot.minus(c).scale(r / h)) } else { foot }];
@@ -491,11 +483,11 @@ pub fn circle_2p(a: Pt, b: Pt) -> Option<(Pt, f64)> {
 /// digits); None when they are in line, or so nearly that the circle is beyond the drawing.
 pub fn circle_3p(a: Pt, b: Pt, c: Pt) -> Option<(Pt, f64)> {
     let (u, v) = (b.minus(a), c.minus(a));
-    let den = 2.0 * cross(u, v);
+    let den = 2.0 * u.cross(v);
     if den.abs() <= u.len() * v.len() * PARALLEL_SIN * 2.0 {
         return None;
     }
-    let (uu, vv) = (dot(u, u), dot(v, v));
+    let (uu, vv) = (u.dot(u), v.dot(v));
     let o = Pt::new((v.y * uu - u.y * vv) / den, (u.x * vv - v.x * uu) / den);
     let (centre, r) = (a.plus(o), o.len());
     usable(centre, r, tolerance(r, reach_of(a))).then_some((centre, r))
@@ -506,8 +498,8 @@ fn foot(c: &Curve, p: Pt) -> Pt {
     match *c {
         Curve::Seg { a, b } => {
             let d = b.minus(a);
-            let l2 = dot(d, d);
-            if l2 == 0.0 { a } else { a.plus(d.scale(dot(p.minus(a), d) / l2)) }
+            let l2 = d.dot(d);
+            if l2 == 0.0 { a } else { a.plus(d.scale(p.minus(a).dot(d) / l2)) }
         }
         Curve::Circle { c, r } | Curve::Arc { c, r, .. } => {
             let v = p.minus(c);
@@ -612,7 +604,7 @@ pub fn circle_ttt(curves: [(&Curve, Pt); 3]) -> Option<(Pt, f64)> {
                 match **c {
                     Curve::Seg { a, b } => {
                         let n = b.minus(a).unit().left();
-                        (n.len() > 0.0).then(|| Touch::Line { n, k: dot(n, a.minus(o)), s })
+                        (n.len() > 0.0).then(|| Touch::Line { n, k: n.dot(a.minus(o)), s })
                     }
                     Curve::Circle { c, r } | Curve::Arc { c, r, .. } => Some(Touch::Circle { c: c.minus(o), rho: r, s }),
                 }
@@ -649,7 +641,7 @@ fn apollonius(touches: &[Touch], size: f64) -> Vec<(Pt, f64)> {
                     -2.0 * (c.x - c0.x),
                     -2.0 * (c.y - c0.y),
                     -2.0 * (s * rho - s0 * rho0),
-                    -((dot(c, c) - rho * rho) - (dot(c0, c0) - rho0 * rho0)),
+                    -((c.dot(c) - rho * rho) - (c0.dot(c0) - rho0 * rho0)),
                 ]),
                 None => quad = Some((c, rho, s)),
             },
@@ -663,7 +655,7 @@ fn apollonius(touches: &[Touch], size: f64) -> Vec<(Pt, f64)> {
             let Some(param) = affine_pair(*l0, *l1) else { return Vec::new() };
             let f = |t: f64| {
                 let [x, y, r] = param(t);
-                x * x + y * y - r * r - 2.0 * (c0.x * x + c0.y * y) - 2.0 * s0 * rho0 * r + dot(c0, c0) - rho0 * rho0
+                x * x + y * y - r * r - 2.0 * (c0.x * x + c0.y * y) - 2.0 * s0 * rho0 * r + c0.dot(c0) - rho0 * rho0
             };
             // f is exactly quadratic in t: its coefficients from three samples.
             let h = size.max(1.0);

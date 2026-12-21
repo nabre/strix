@@ -34,6 +34,16 @@ impl Pt {
         if l > 0.0 { self.scale(1.0 / l) } else { Pt::default() }
     }
 
+    /// The dot product with `o`.
+    pub fn dot(self, o: Pt) -> f64 {
+        self.x * o.x + self.y * o.y
+    }
+
+    /// The cross product with `o` (its z component): positive when `o` turns left of `self`.
+    pub fn cross(self, o: Pt) -> f64 {
+        self.x * o.y - self.y * o.x
+    }
+
     /// Rotated a quarter turn counter-clockwise: the left normal.
     pub fn left(self) -> Pt {
         Pt::new(-self.y, self.x)
@@ -48,6 +58,24 @@ impl Pt {
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
+}
+
+impl crate::model::P {
+    /// A constructed point as saved (to the kernel's resolution).
+    pub fn from_pt(p: Pt) -> crate::model::P {
+        crate::model::P::new(crate::kernel::canon(p.x), crate::kernel::canon(p.y))
+    }
+}
+
+/// Distance from `p` to the segment `a`–`b`.
+pub fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
+    let ab = b.minus(a);
+    let l2 = ab.dot(ab);
+    if l2 == 0.0 {
+        return p.minus(a).len();
+    }
+    let t = (p.minus(a).dot(ab) / l2).clamp(0.0, 1.0);
+    p.minus(a.plus(ab.scale(t))).len()
 }
 
 /// Segments used for a full circle when no chord tolerance is given (outlines on screen);
