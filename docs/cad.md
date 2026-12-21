@@ -780,7 +780,7 @@ points) are drawn from it, so the page, PDF and image exports show it like a cha
    program runs. Ends an edit leaves keep their expressions; the ends it makes are numbers.
    **Explode, Join, Match Properties, Stretch, arrays** (CAD Drawing › Modify; `explode x`,
    `join j`, `matchProp ma`, `stretch s`, `arrayRect ar`, `arrayPolar arp`; `Drawing::explode`,
-   `join`, `match_properties`, `stretch`, `array_rect`, `array_polar`): Explode and Join act on the
+   `join`, `match_properties`, `stretch`, `array_series`, `array_polar`): Explode and Join act on the
    selection at once (noun-verb, or the objects picked then Enter). Explode turns polylines and
    rectangles into their lines and arcs in place (a strip along one or a hatch bounded by it
    goes, having lost its shape). Join chains lines, arcs and open polylines meeting end to end, in

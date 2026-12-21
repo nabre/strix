@@ -1026,7 +1026,7 @@ impl DataItem {
 
 /// Whether two units measure the same physical quantity (`m` and `cm`, `kN` and `N`, `°C` and
 /// `K`, no unit and no unit); never for a unit the calculations don't know.
-pub fn same_quantity(a: &str, b: &str) -> bool {
+pub(super) fn same_quantity(a: &str, b: &str) -> bool {
     let dim = |u: &str| -> Option<strix_calc::Dim> {
         let u = u.trim();
         if u.is_empty() {
@@ -1040,7 +1040,7 @@ pub fn same_quantity(a: &str, b: &str) -> bool {
 
 /// `value` given in `from` written in `to`, the same quantity (`100`, `m`, `cm` → `10000`), with
 /// the value's decimal sign; `None` when it isn't a number in `from` or can't be written in `to`.
-pub fn convert_value(value: &str, from: &str, to: &str) -> Option<String> {
+pub(super) fn convert_value(value: &str, from: &str, to: &str) -> Option<String> {
     let comma = value.contains(',') && !value.contains('.');
     let opts = strix_calc::Options {
         decimal_comma: comma,

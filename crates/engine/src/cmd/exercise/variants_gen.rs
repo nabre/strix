@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use wordcraft_doc::InlineObject;
 
 use super::{DataItem, MAX_DATA, MAX_VARIANTS, clip, scan, target, with_data};
 use crate::{CmdError, CmdResult, Session, p};
@@ -501,7 +500,6 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     let final_names: Vec<String> = names.into_iter().take(count).collect();
 
     // Ensure the exercise exposes `strix:exercise.data` even if previously empty.
-    let _ = InlineObject::ControlEnd;
     with_data(s, ex, |d| {
         d.items.clear();
         d.items.append(&mut new_items);

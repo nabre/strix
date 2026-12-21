@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use wordcraft_doc::graph_paper::PT_PER_MM;
 use wordcraft_doc::{Block, InlineObject, Path, Pos, StoryRef};
 
-use super::items::{Mode, STYLE_CHOICE, TAG_LINE, choice_text, choices, items, span};
+use super::items::{Mode, STYLE_CHOICE, TAG_LINE, choices, items, span};
 use super::{Exercise, Layout, SUBDOC_TAG, body_path, plain, scan};
 use crate::{CmdResult, Session};
 
@@ -410,24 +410,9 @@ fn check_layout_metrics(s: &Session, layout: &Layout, out: &mut Vec<CheckIssue>)
     // 2. Compare student-copy page counts across variants `A..Z`.
     let max_variants = layout.exercises.iter().map(|e| e.data.variants.len()).max().unwrap_or(0);
     if max_variants >= 2 {
-        let mut counts: Vec<(String, usize)> = Vec::with_capacity(max_variants);
-        for vi in 0..max_variants {
-            let mut student = s.fork_in_memory();
-            for (ei, ex) in layout.exercises.iter().enumerate() {
-                if !ex.data.variants.is_empty() {
-                    let pick = vi.min(ex.data.variants.len() - 1);
-                    let _ = student.run("exercise.variant", &json!({"exercise": ei + 1, "active": pick}));
-                }
-            }
-            let _ = student.run("exercise.show", &json!({"solution": false, "results": false}));
-            let v_label = layout
-                .exercises
-                .iter()
-                .find_map(|ex| ex.data.variants.get(vi).cloned())
-                .unwrap_or_else(|| char::from(b'A' + u8::try_from(vi.min(25)).unwrap_or(25)).to_string());
-            let pages = student.layout().pages.len();
-            counts.push((v_label, pages));
-        }
+        let names = super::pack::collect_variant_names(s);
+        let counts: Vec<(String, usize)> =
+            names.into_iter().enumerate().map(|(vi, name)| (name, super::pack::student_copy(s, vi, false).layout().pages.len())).collect();
         if let Some((_, first_pages)) = counts.first()
             && counts.iter().any(|(_, p)| p != first_pages)
         {
@@ -442,7 +427,6 @@ fn check_layout_metrics(s: &Session, layout: &Layout, out: &mut Vec<CheckIssue>)
             });
         }
     }
-    let _ = choice_text;
 }
 
 /// Runs all pre-flight checks on `s` without mutating it.
