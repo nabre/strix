@@ -347,6 +347,39 @@ pub(crate) enum Expr {
     Nary(Nary),
 }
 
+impl Expr {
+    /// The direct children, in source order (a `∑`'s limits before its operand).
+    pub(crate) fn children(&self) -> Vec<&Expr> {
+        match self {
+            Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => Vec::new(),
+            Expr::Neg(a) => vec![a],
+            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => vec![a, b],
+            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().collect(),
+            Expr::Nary(n) => n.from.iter().chain(n.to.iter()).map(|b| &**b).chain(std::iter::once(&*n.body)).collect(),
+        }
+    }
+
+    /// The same node with each direct child replaced by `f` of it, called in the order of
+    /// [`Expr::children`]; the first error stops the walk.
+    pub(crate) fn try_map_children<E>(&self, mut f: impl FnMut(&Expr) -> Result<Expr, E>) -> Result<Expr, E> {
+        Ok(match self {
+            Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => self.clone(),
+            Expr::Neg(a) => Expr::Neg(Box::new(f(a)?)),
+            Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(f(a)?), Box::new(f(b)?)),
+            Expr::Index(a, b) => Expr::Index(Box::new(f(a)?), Box::new(f(b)?)),
+            Expr::Range(a, b) => Expr::Range(Box::new(f(a)?), Box::new(f(b)?)),
+            Expr::Call(g, args) => Expr::Call(*g, args.iter().map(&mut f).collect::<Result<_, _>>()?),
+            Expr::Apply(name, args) => Expr::Apply(name.clone(), args.iter().map(&mut f).collect::<Result<_, _>>()?),
+            Expr::Vector(args) => Expr::Vector(args.iter().map(&mut f).collect::<Result<_, _>>()?),
+            Expr::Nary(n) => {
+                let from = n.from.as_deref().map(|e| f(e).map(Box::new)).transpose()?;
+                let to = n.to.as_deref().map(|e| f(e).map(Box::new)).transpose()?;
+                Expr::Nary(Nary { op: n.op, var: n.var.clone(), from, to, body: Box::new(f(&n.body)?) })
+            }
+        })
+    }
+}
+
 /// An n-ary sum or product.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Nary {

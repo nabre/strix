@@ -928,7 +928,6 @@ fn bare_names(expr: &Expr, columns: &[&str]) -> Vec<String> {
 /// Calls `f` with every name `expr` reads and whether it is a column indexed by row.
 fn walk_names(expr: &Expr, columns: &[&str], f: &mut dyn FnMut(&str, bool)) {
     match expr {
-        Expr::Num(_) | Expr::Unit(_) => {}
         Expr::Name(n) => f(n, false),
         Expr::Index(base, index) => {
             match &**base {
@@ -937,19 +936,8 @@ fn walk_names(expr: &Expr, columns: &[&str], f: &mut dyn FnMut(&str, bool)) {
             }
             walk_names(index, columns, f);
         }
-        Expr::Neg(e) => walk_names(e, columns, f),
-        Expr::Bin(_, a, b) | Expr::Range(a, b) => {
-            walk_names(a, columns, f);
-            walk_names(b, columns, f);
-        }
         Expr::Call(g, args) if g.is_rounding() => args.iter().take(2).for_each(|a| walk_names(a, columns, f)),
-        Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| walk_names(a, columns, f)),
-        Expr::Nary(n) => {
-            for e in [&n.from, &n.to].into_iter().flatten() {
-                walk_names(e, columns, f);
-            }
-            walk_names(&n.body, columns, f);
-        }
+        _ => expr.children().into_iter().for_each(|c| walk_names(c, columns, f)),
     }
 }
 
