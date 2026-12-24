@@ -472,3 +472,51 @@ pub(crate) fn matrix_text(cells: &[String], cols: usize) -> String {
     let rows: Vec<_> = cells.chunks(cols.max(1)).map(|row| row.join("&")).collect();
     format!("■({})", rows.join("@"))
 }
+
+/// Most decimal places [`trimmed`] writes: past this a double has no digits left to show, and
+/// a hostile count must not allocate a huge string.
+const MAX_PLACES: usize = 30;
+
+/// `v` with at most `places` decimals (capped at 30) and no trailing zeros: `2.50` → `2.5`,
+/// `3.0` → `3`. A value that rounds to zero, negative ones included, is `0` (never `-0`), and so
+/// is NaN or an infinity. Always a `.` decimal point (a decimal comma is the caller's
+/// `.replace('.', ",")`) and never scientific notation. This is the plain number of drawings,
+/// plots and panes; calculation results go through [`format_number`].
+pub fn trimmed(v: f64, places: usize) -> String {
+    if !v.is_finite() {
+        return "0".to_string();
+    }
+    let places = places.min(MAX_PLACES);
+    let s = format!("{v:.places$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s.as_str() };
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// A number field's text: its expression as typed, else its value as [`trimmed`] writes it.
+pub fn expr_or_trimmed(expr: Option<&str>, value: f64, places: usize) -> String {
+    match expr {
+        Some(e) => e.to_string(),
+        None => trimmed(value, places),
+    }
+}
+
+#[cfg(test)]
+mod trimmed_tests {
+    use super::{expr_or_trimmed, trimmed};
+
+    #[test]
+    fn trimmed_drops_trailing_zeros_and_negative_zero() {
+        assert_eq!(trimmed(0.0, 3), "0");
+        assert_eq!(trimmed(-0.0, 3), "0");
+        assert_eq!(trimmed(-0.0004, 3), "0");
+        assert_eq!(trimmed(1e9, 3), "1000000000");
+        assert_eq!(trimmed(100.0, 0), "100");
+        assert_eq!(trimmed(f64::NAN, 3), "0");
+        assert_eq!(trimmed(f64::INFINITY, 3), "0");
+        assert_eq!(trimmed(2.50, 3), "2.5");
+        assert_eq!(trimmed(-1.23456, 3), "-1.235");
+        assert_eq!(trimmed(1.5, usize::MAX), "1.5");
+        assert_eq!(expr_or_trimmed(Some("L/2"), 3.0, 3), "L/2");
+        assert_eq!(expr_or_trimmed(None, 3.0, 3), "3");
+    }
+}

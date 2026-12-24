@@ -583,9 +583,7 @@ pub(crate) fn measured(d: &Drawing, make: Make, on: &[String]) -> Option<f64> {
 
 /// A number as shown: up to three decimals, no trailing zeros.
 fn shown(v: f64) -> String {
-    let s = format!("{v:.3}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-0" { "0".into() } else { s.to_string() }
+    strix_calc::trimmed(v, 3)
 }
 
 /// A driving value as the interface shows it: lengths in the input unit, angles in degrees, an

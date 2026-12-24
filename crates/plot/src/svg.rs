@@ -99,12 +99,7 @@ fn hex(c: [u8; 3]) -> String {
 }
 
 fn fmt(v: f64) -> String {
-    if !v.is_finite() {
-        return "0".to_string();
-    }
-    let s = format!("{:.3}", v);
-    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
-    if trimmed == "-0" || trimmed.is_empty() { "0".to_string() } else { trimmed.to_string() }
+    strix_calc::trimmed(v, 3)
 }
 
 fn escape_xml(s: &str) -> String {
