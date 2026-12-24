@@ -8,11 +8,10 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use strix_plot::{PlotAnchor, PlotPrim};
-use strix_structure::{Load, Num, Structure, SupportKind};
+use strix_structure::{Load, Num, Structure, SupportKind, edit};
 
 use crate::{WordApp, theme::Tokens};
 
-mod edits;
 mod grips;
 mod menu;
 mod rotate;
@@ -159,7 +158,7 @@ enum Gesture {
     /// Rotating a vector or support on the protractor (`Tool::Rotate`).
     Rotate { target: rotate::RotTarget, grab_deg: f64, start_vis: f64, to: Pos2, moved: bool },
     /// Placing a force with `Tool::Force` and dragging to aim its inclination.
-    AimForce { place: edits::Place, from: Pos2, to: Pos2 },
+    AimForce { place: edit::Place, from: Pos2, to: Pos2 },
     /// Placing a support with `Tool::Support` and dragging to orient its angle.
     AimSupport { node: String, kind: SupportKind, from: Pos2, to: Pos2 },
 }
@@ -1032,10 +1031,10 @@ fn start_gesture(st: &Structure, v: View, state: &mut State, adding: bool, origi
             }
         }
         Tool::Force => {
-            let place = pick_node(st, v, origin).map(edits::Place::Node).or_else(|| {
+            let place = pick_node(st, v, origin).map(edit::Place::Node).or_else(|| {
                 pick_member(st, v, origin).map(|(id, at)| {
                     let len = st.member(&id).and_then(|m| st.length(m)).unwrap_or(0.0);
-                    edits::Place::Member(id, round(round_at(at, len, state)))
+                    edit::Place::Member(id, round(round_at(at, len, state)))
                 })
             });
             if let Some(place) = place {
@@ -1128,9 +1127,7 @@ fn finish_gesture(app: &mut WordApp, resp: &egui::Response, src: &Structure, st:
             }
         }
         Gesture::Slide { load, start, at } => {
-            if let Some(lj) = slid(src, load, start, at) {
-                let _ = app.run("structure.load", json!({"index": load, "load": lj}));
-            }
+            grips::run_load(app, load, edit::slid(src, load, start, at));
         }
         Gesture::Grip { grip, to } => {
             grips::commit(app, src, st, v, state, &grip, to, shift);
@@ -1161,8 +1158,8 @@ fn finish_gesture(app: &mut WordApp, resp: &egui::Response, src: &Structure, st:
             if aimed || !resp.clicked() {
                 let deg = if aimed { aimed_force_angle(st, &place, from, to, snap_rot) } else { -90.0 };
                 let load = match place {
-                    edits::Place::Node(id) => json!({"type": "force", "node": id, "value": 10.0, "angle": round(deg)}),
-                    edits::Place::Member(id, at) => json!({"type": "force", "member": id, "at": round(at), "value": 10.0, "angle": round(deg)}),
+                    edit::Place::Node(id) => json!({"type": "force", "node": id, "value": 10.0, "angle": round(deg)}),
+                    edit::Place::Member(id, at) => json!({"type": "force", "member": id, "at": round(at), "value": 10.0, "angle": round(deg)}),
                 };
                 let idx = st.loads.len();
                 if app.run("structure.load", json!({"load": load})).is_ok() {
@@ -1184,15 +1181,15 @@ fn finish_gesture(app: &mut WordApp, resp: &egui::Response, src: &Structure, st:
 
 /// The stored angle of a new force at `place` aimed by dragging from `from` to `to`, snapped like
 /// the protractor.
-fn aimed_force_angle(st: &Structure, place: &edits::Place, from: Pos2, to: Pos2, snap_rot: bool) -> f64 {
+fn aimed_force_angle(st: &Structure, place: &edit::Place, from: Pos2, to: Pos2, snap_rot: bool) -> f64 {
     let raw = rotate::screen_angle(from, to).unwrap_or(-90.0);
     let mut temp = st.clone();
     let idx = temp.loads.len();
     temp.loads.push(match place {
-        edits::Place::Node(id) => {
+        edit::Place::Node(id) => {
             Load::Force { node: Some(id.clone()), member: None, at: Num::default(), value: Num::new(10.0), angle: Num::new(raw) }
         }
-        edits::Place::Member(id, at) => {
+        edit::Place::Member(id, at) => {
             Load::Force { node: None, member: Some(id.clone()), at: Num::new(*at), value: Num::new(10.0), angle: Num::new(raw) }
         }
     });
@@ -1232,10 +1229,10 @@ fn gesture_rotation_state(st: &Structure, v: View, state: &State, shift: bool) -
             let mut out = st.clone();
             let idx = out.loads.len();
             out.loads.push(match place {
-                edits::Place::Node(id) => {
+                edit::Place::Node(id) => {
                     Load::Force { node: Some(id.clone()), member: None, at: Num::default(), value: Num::new(10.0), angle: Num::new(-90.0) }
                 }
-                edits::Place::Member(id, at) => {
+                edit::Place::Member(id, at) => {
                     Load::Force { node: None, member: Some(id.clone()), at: Num::new(*at), value: Num::new(10.0), angle: Num::new(-90.0) }
                 }
             });
@@ -1563,7 +1560,7 @@ fn paint_tool_ghost(painter: &egui::Painter, st: &Structure, v: View, p: Pos2, s
             } else if let Some((id, at)) = pick_member(st, v, p) {
                 let len = st.member(&id).and_then(|m| st.length(m)).unwrap_or(0.0);
                 let sat = round(round_at(at, len, state));
-                edits::point_on(st, &id, sat).map(|(wx, wy)| {
+                edit::point_on(st, &id, sat).map(|(wx, wy)| {
                     let lu = ts(st.length_unit.symbol());
                     (v.to_screen(wx, wy), format!("{} · {} = {} {lu}", crate::i18n::fmt(ts("Member {n}"), &[("n", &id)]), ts("at"), short(sat)))
                 })
@@ -1686,9 +1683,7 @@ fn keys(app: &mut WordApp, ui: &Ui, resp: &egui::Response, src: &Structure, st: 
                 let len = st.member(&m_id).and_then(|m| st.length(m)).unwrap_or(0.0);
                 let step_s = (arrows.0 + arrows.1) * g * k;
                 let new_at = (cur_at + step_s).clamp(0.0, len);
-                if let Some(lj) = slid(src, idx, cur_at, new_at) {
-                    let _ = app.run("structure.load", json!({"index": idx, "load": lj}));
-                }
+                grips::run_load(app, idx, edit::slid(src, idx, cur_at, new_at));
             }
         }
     }
@@ -1726,24 +1721,6 @@ fn grabbed(st: &Structure, hit: &Sel, w: (f64, f64)) -> Option<(f64, f64)> {
     }
 }
 
-/// Load `k` of `src` slid along its member from `start` to `at` (resolved values), as
-/// `structure.load` takes it; `None` when it did not move. An `at` written as an expression stays
-/// one (`L/2` → `L/2 + 0.5`).
-fn slid(src: &Structure, k: usize, start: f64, at: f64) -> Option<Value> {
-    if !(at - start).is_finite() || (at - start).abs() <= 1e-9 {
-        return None;
-    }
-    let l = src.loads.get(k)?;
-    let (Load::Force { at: current, .. } | Load::Moment { at: current, .. }) = l else { return None };
-    let new = shifted(current, at - start);
-    let mut lj = serde_json::to_value(l).ok()?;
-    if !lj.is_object() {
-        return None;
-    }
-    lj["at"] = serde_json::to_value(new).ok()?;
-    Some(lj)
-}
-
 /// The nodes a move takes: those selected and the ends of the selected members.
 fn moved_nodes(st: &Structure, sel: &[Sel]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
@@ -1767,43 +1744,9 @@ fn moved_nodes(st: &Structure, sel: &[Sel]) -> Vec<String> {
     ids
 }
 
-/// A number moved by `d`: an expression stays one (`L` → `L + 0.5`).
-/// A number moved by `d`: an expression stays one (`L` → `L + 0.5`), a step already added to it
-/// taking the new one (`L + 0.5` → `L + 1`, back to `L` at zero).
-fn shifted(n: &Num, d: f64) -> Num {
-    if d == 0.0 || !d.is_finite() {
-        return n.clone();
-    }
-    let Some(e) = &n.expr else { return Num::new(round(n.value + d)) };
-    let (base, k) = split_step(e);
-    let k = round(k + d);
-    if k == 0.0 { Num::expr(base) } else { Num::expr(&format!("{base} {} {}", if k < 0.0 { "-" } else { "+" }, round(k.abs()))) }
-}
-
-/// An expression and the plain number added at its end (` + 0.5`, ` - 2`) as a move writes it:
-/// (`L`, 0.5); (the whole, 0) without one.
-fn split_step(e: &str) -> (&str, f64) {
-    for (op, sign) in [(" + ", 1.0), (" - ", -1.0)] {
-        if let Some(i) = e.rfind(op)
-            && let Ok(v) = e[i + op.len()..].trim().parse::<f64>()
-            && v.is_finite()
-            && !e[..i].trim().is_empty()
-        {
-            // Not when the other operator comes later (`L + 1 - x`): the number must end it.
-            return (e[..i].trim_end(), sign * v);
-        }
-    }
-    (e, 0.0)
-}
-
-/// `src` with nodes `ids` moved by `(dx, dy)`, as `structure.set` takes it.
+/// `src` with nodes `ids` moved by `(dx, dy)` ([`edit::moved`]), as `structure.set` takes it.
 fn moved(src: &Structure, ids: &[String], dx: f64, dy: f64) -> Value {
-    let mut out = src.clone();
-    for n in out.nodes.iter_mut().filter(|n| ids.contains(&n.id)) {
-        n.x = shifted(&n.x, dx);
-        n.y = shifted(&n.y, dy);
-    }
-    serde_json::to_value(&out).unwrap_or(Value::Null)
+    serde_json::to_value(edit::moved(src, ids, dx, dy)).unwrap_or(Value::Null)
 }
 
 /// `src` without the selection: a node goes with its members, support and loads, a member with
@@ -2679,25 +2622,17 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
         // Contextual bulk actions.
         ui.horizontal_wrapped(|ui| {
             if let [Sel::Member(p), Sel::Member(q)] = state.sel.as_slice()
-                && let Some(shared) = edits::shared_node(st, p, q)
+                && let Some(shared) = edit::shared_node(st, p, q)
             {
-                let res = edits::join_members(src, st, &shared);
-                let why = res.as_ref().err().copied();
-                if why != Some(edits::NoJoin::NotTwo) {
+                let why = edit::join_members(st, st, &shared).err();
+                if why != Some(edit::NoJoin::NotTwo) {
                     let btn = ui.add_enabled(why.is_none(), egui::Button::new(ts("Join the members")));
                     if let Some(w) = why {
                         btn.on_disabled_hover_text(ts(w.reason()));
                     } else if btn.clicked()
-                        && let Ok(out) = res
-                        && let Ok(j) = serde_json::to_value(&out)
-                        && app.run("structure.set", json!({"structure": j})).is_ok()
+                        && let Ok(r) = app.run("structure.joinMembers", json!({"node": shared}))
                     {
-                        let kept = st
-                            .members
-                            .iter()
-                            .find(|m| (m.a == shared || m.b == shared) && out.member(&m.id).is_some())
-                            .map(|m| Sel::Member(m.id.clone()));
-                        state.sel = kept.into_iter().collect();
+                        state.sel = r["member"].as_str().filter(|m| !m.is_empty()).map(|m| Sel::Member(m.to_string())).into_iter().collect();
                         return;
                     }
                 }
@@ -2706,7 +2641,7 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
             if !load_indices.is_empty() && ui.button(ts("Reverse")).clicked() {
                 let mut out = src.clone();
                 for k in load_indices {
-                    if let Some(rev) = edits::reversed(&out, k)
+                    if let Some(rev) = edit::reversed(&out, k)
                         && let Some(slot) = out.loads.get_mut(k)
                     {
                         *slot = rev;
@@ -2781,22 +2716,16 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
                 ui.end_row();
             });
             // Offer Join the members directly in Node Properties when 2 members meet here.
-            match edits::join_members(src, st, &id) {
-                Ok(joined_st) => {
+            match edit::join_members(st, st, &id) {
+                Ok(_) => {
                     if ui.small_button(ts("Join the members")).clicked()
-                        && let Ok(j) = serde_json::to_value(&joined_st)
-                        && app.run("structure.set", json!({"structure": j})).is_ok()
+                        && let Ok(r) = app.run("structure.joinMembers", json!({"node": id}))
                     {
-                        let kept = st
-                            .members
-                            .iter()
-                            .find(|m| (m.a == id || m.b == id) && joined_st.member(&m.id).is_some())
-                            .map(|m| Sel::Member(m.id.clone()));
-                        state.sel = kept.into_iter().collect();
+                        state.sel = r["member"].as_str().filter(|m| !m.is_empty()).map(|m| Sel::Member(m.to_string())).into_iter().collect();
                         return;
                     }
                 }
-                Err(edits::NoJoin::NotTwo) => {}
+                Err(edit::NoJoin::NotTwo) => {}
                 Err(why) => {
                     ui.add_enabled(false, egui::Button::new(ts("Join the members")).small()).on_disabled_hover_text(ts(why.reason()));
                 }
@@ -2877,19 +2806,15 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button(ts("Swap ends")).on_hover_text(ts("Reverse the member's local axis (a ↔ b), keeping loads in place")).clicked()
-                    && let Some(out) = edits::reverse_member(src, st, &id)
-                    && let Ok(j) = serde_json::to_value(&out)
-                {
-                    let _ = app.run("structure.set", json!({"structure": j}));
+                if ui.small_button(ts("Swap ends")).on_hover_text(ts("Reverse the member's local axis (a ↔ b), keeping loads in place")).clicked() {
+                    let _ = app.run("structure.reverseMember", json!({"member": id}));
                 }
                 if len > 1e-6
                     && ui.small_button(ts("Split in half")).clicked()
-                    && let Some((out, node)) = edits::split_member(src, st, &id, round(len / 2.0))
-                    && let Ok(j) = serde_json::to_value(&out)
-                    && app.run("structure.set", json!({"structure": j})).is_ok()
+                    && let Ok(r) = app.run("structure.splitMember", json!({"member": id, "at": round(len / 2.0)}))
+                    && let Some(node) = r["node"].as_str()
                 {
-                    state.select(Sel::Node(node));
+                    state.select(Sel::Node(node.to_string()));
                 }
             });
             member_forces_ui(ui, info, st, &id);
@@ -3430,45 +3355,17 @@ mod tests {
         serde_json::from_value(info["resolved"].clone()).unwrap()
     }
 
-    /// Moves keep an expression one without piling up steps; a slid load keeps its `at`'s
-    /// expression and writes nothing when it did not move; a grabbed node lands on the grid.
+    /// A grabbed node lands on the grid (the moves themselves: `strix_structure::edit`).
     #[test]
-    fn moves_keep_expressions_without_piling_up_steps() {
-        let l = Num::expr("L");
-        let once = shifted(&l, 0.5);
-        assert_eq!(once.expr.as_deref(), Some("L + 0.5"));
-        let twice = shifted(&once, 0.5);
-        assert_eq!(twice.expr.as_deref(), Some("L + 1"));
-        let back = shifted(&shifted(&twice, -0.5), -0.5);
-        assert_eq!(back.expr.as_deref(), Some("L"), "back to the expression itself");
-        assert_eq!(shifted(&back, -0.25).expr.as_deref(), Some("L - 0.25"));
-        assert_eq!(shifted(&Num::expr("L - 0.25"), 1.0).expr.as_deref(), Some("L + 0.75"));
-        // A number that is not a move's step stays inside the expression.
-        assert_eq!(split_step("L/2 + 1 - x"), ("L/2 + 1 - x", 0.0));
-        assert_eq!(split_step("2 * (a + 1)"), ("2 * (a + 1)", 0.0));
-        assert_eq!(split_step("L/2 - 0.5"), ("L/2", -0.5));
-        assert_eq!(shifted(&Num::new(2.0), 0.5).value, 2.5);
-        assert_eq!(shifted(&l, f64::NAN).expr.as_deref(), Some("L"));
-        // Sliding a load along its member.
+    fn a_grabbed_node_lands_on_the_grid() {
         let st = Structure {
             nodes: vec![
                 strix_structure::Node { id: "A".into(), ..Default::default() },
                 strix_structure::Node { id: "B".into(), x: Num::new(6.0), ..Default::default() },
             ],
             members: vec![strix_structure::Member { id: "1".into(), a: "A".into(), b: "B".into(), ..Default::default() }],
-            loads: vec![
-                Load::Force { node: None, member: Some("1".into()), at: Num::expr("L/2"), value: Num::new(10.0), angle: Num::new(-90.0) },
-                Load::Moment { node: None, member: Some("1".into()), at: Num::new(2.0), value: Num::new(5.0) },
-            ],
             ..Structure::default()
         };
-        assert!(slid(&st, 0, 3.0, 3.0).is_none(), "no move, no change");
-        let lj = slid(&st, 0, 3.0, 3.5).unwrap();
-        assert_eq!(lj["at"], json!("L/2 + 0.5"), "{lj}");
-        assert_eq!(lj["value"], json!(10.0), "{lj}");
-        let lj = slid(&st, 1, 2.0, 1.5).unwrap();
-        assert_eq!(lj["at"], json!(1.5), "{lj}");
-        assert!(slid(&st, 7, 0.0, 1.0).is_none());
         // Dragging with the grid on: the node grabbed lands on it.
         let state = State::default();
         assert_eq!(step((0.0, 0.0), (0.6, 0.1), Some((0.3, 0.0)), &state), (0.7, 0.0));

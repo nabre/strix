@@ -9,9 +9,9 @@
 
 use egui::{Color32, CursorIcon, FontId, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use serde_json::json;
+use strix_structure::edit::{self, Place};
 use strix_structure::{Load, Num, Structure};
 
-use super::edits::{self, Place};
 use super::rotate::{self, RotTarget, SnapRef};
 use super::{EraseTarget, MM, PICK, Sel, State, View, WordApp, kind_label, load_shape, moved, pick_member, round, round_at, short, ts};
 
@@ -141,7 +141,7 @@ fn round_on_run(run: &strix_structure::SpreadLine, s: f64, state: &State) -> f64
 /// The body grip of distributed load `k` grabbed at screen point `p`: how far from the load's
 /// start along its run.
 pub(super) fn body(st: &Structure, v: View, k: usize, p: Pos2) -> Option<Grip> {
-    let (run, f, _) = edits::on_run(st, k)?;
+    let (run, f, _) = edit::on_run(st, k)?;
     Some(Grip::Body(k, run.along(v.to_world(p)) - f))
 }
 
@@ -229,12 +229,12 @@ fn target(st: &Structure, v: View, state: &State, g: &Grip, p: Pos2, shift: bool
         }
         Grip::From(k) | Grip::To(k) => {
             // Along the run: past a node, onto the aligned member that goes on from it.
-            let Some((run, f, t)) = edits::on_run(st, *k) else { return Target::Stay };
+            let Some((run, f, t)) = edit::on_run(st, *k) else { return Target::Stay };
             let s = round_on_run(&run, run.along(w), state);
             if matches!(g, Grip::From(_)) { Target::Spread(s.min(t), t) } else { Target::Spread(f, s.max(f)) }
         }
         Grip::Body(k, grab) => {
-            let Some((run, f, t)) = edits::on_run(st, *k) else { return Target::Stay };
+            let Some((run, f, t)) = edit::on_run(st, *k) else { return Target::Stay };
             let span = t - f;
             let start = (run.along(w) - grab).clamp(0.0, (run.len - span).max(0.0));
             let start = round_on_run(&run, start, state).clamp(0.0, (run.len - span).max(0.0));
@@ -267,7 +267,7 @@ pub(super) fn preview(st: &Structure, v: View, state: &State, g: &Grip, p: Pos2,
             }
         }
         (Grip::Point(k), Target::Place(place)) => {
-            if let Some(l) = edits::placed(st, st, *k, &place)
+            if let Some(l) = edit::placed(st, st, *k, &place)
                 && let Some(slot) = out.loads.get_mut(*k)
             {
                 *slot = l;
@@ -277,7 +277,7 @@ pub(super) fn preview(st: &Structure, v: View, state: &State, g: &Grip, p: Pos2,
             return rotate::preview_target(st, &rt, stored);
         }
         (Grip::From(k) | Grip::To(k) | Grip::Body(k, _), Target::Spread(f, t)) => {
-            if let Some(l) = edits::respread(st, st, *k, f, t, gap(state))
+            if let Some(l) = edit::respread(st, st, *k, f, t, gap(state))
                 && let Some(slot) = out.loads.get_mut(*k)
             {
                 *slot = l;
@@ -299,21 +299,18 @@ pub(super) fn commit(app: &mut WordApp, src: &Structure, st: &Structure, v: View
             }
         }
         (Grip::Node(id), Target::Onto(o)) => {
-            if let Some(out) = edits::merge_nodes(src, id, &o)
-                && let Ok(j) = serde_json::to_value(&out)
-                && app.run("structure.set", json!({"structure": j})).is_ok()
-            {
+            if app.run("structure.joinNodes", json!({"node": id, "onto": o})).is_ok() {
                 state.sel.retain(|s| *s != Sel::Node(id.clone()));
                 if !state.has(&Sel::Node(o.clone())) {
                     state.sel.push(Sel::Node(o));
                 }
             }
         }
-        (Grip::Point(k), Target::Place(place)) => run_load(app, *k, edits::placed(src, st, *k, &place)),
+        (Grip::Point(k), Target::Place(place)) => run_load(app, *k, edit::placed(src, st, *k, &place)),
         (_, Target::Turn(rt, stored, _, _)) => {
             rotate::commit_target(app, src, st, &rt, stored, true);
         }
-        (Grip::From(k) | Grip::To(k) | Grip::Body(k, _), Target::Spread(f, t)) => run_load(app, *k, edits::respread(src, st, *k, f, t, gap(state))),
+        (Grip::From(k) | Grip::To(k) | Grip::Body(k, _), Target::Spread(f, t)) => run_load(app, *k, edit::respread(src, st, *k, f, t, gap(state))),
         _ => {}
     }
 }
@@ -349,7 +346,7 @@ pub(super) fn readout(st: &Structure, v: View, state: &State, g: &Grip, p: Pos2,
 /// What a distributed load laid from `f` to `t` along its run reads out: the members it goes
 /// over, and where it starts and stops on the first and the last.
 fn spread_readout(st: &Structure, k: usize, f: f64, t: f64, unit: &str) -> String {
-    let Some((run, _)) = edits::run_of(st, k) else { return String::new() };
+    let Some((run, _)) = edit::run_of(st, k) else { return String::new() };
     let eps = 1e-9 * (1.0 + run.len);
     let ids: Vec<&str> = run.parts.iter().filter(|p| t.min(p.at + p.len) - f.max(p.at) > eps).map(|p| p.member.as_str()).collect();
     let base = run.parts.iter().find(|p| ids.first() == Some(&p.member.as_str())).map_or(0.0, |p| p.at);
@@ -454,7 +451,7 @@ pub(super) fn paint(
                 }
             }
             Target::Place(Place::Member(m, at)) => {
-                if let Some((x, y)) = edits::point_on(st, &m, at) {
+                if let Some((x, y)) = edit::point_on(st, &m, at) {
                     ring(painter, v.to_screen(x, y));
                 }
             }
@@ -652,7 +649,7 @@ pub(super) fn select_connected(st: &Structure, state: &mut State, hit: &Sel) {
     if start.is_empty() {
         return;
     }
-    let (nodes, members) = edits::connected(st, &start);
+    let (nodes, members) = edit::connected(st, &start);
     state.sel = nodes.iter().map(|n| Sel::Node(n.clone())).chain(members.iter().map(|m| Sel::Member(m.clone()))).collect();
 }
 

@@ -4,11 +4,11 @@
 
 use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use serde_json::json;
+use strix_structure::edit::{self, shifted};
 use strix_structure::{Load, LoadAxes, Num, Structure};
 
-use super::edits;
 use super::grips::run_load;
-use super::{PICK, Sel, State, Tool, View, WordApp, load_shape, pick_load, pick_node, round, shifted, short, ts};
+use super::{PICK, Sel, State, Tool, View, WordApp, load_shape, pick_load, pick_node, round, short, ts};
 
 /// Radius (px) of the on-sheet protractor gizmo.
 pub(super) const PROTRACTOR_R: f32 = 58.0;
@@ -151,7 +151,7 @@ pub(super) fn pivot(st: &Structure, target: &RotTarget) -> Option<(f64, f64)> {
     match target {
         RotTarget::Force(k) => match st.loads.get(*k)? {
             Load::Force { node, member, at, .. } => match (member, node) {
-                (Some(m), _) => edits::point_on(st, m, at.value),
+                (Some(m), _) => edit::point_on(st, m, at.value),
                 (None, Some(n)) => st.node(n).map(|n| (n.x.value, n.y.value)),
                 (None, None) => None,
             },
@@ -689,7 +689,7 @@ pub(super) fn load_inclination_ui(app: &mut WordApp, ui: &mut Ui, src: &Structur
                     }
                 }
                 if ui.small_button("↔").on_hover_text(ts("Reverse")).clicked() {
-                    run_load(app, k, edits::reversed(src, k));
+                    run_load(app, k, edit::reversed(src, k));
                 }
                 let rot_on = state.tool == Tool::Rotate && state.has(&Sel::Load(k));
                 if ui.selectable_label(rot_on, ts("Rotate")).on_hover_text(ts("Open the graphical protractor on the sheet (R)")).clicked() {

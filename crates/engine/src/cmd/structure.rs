@@ -55,6 +55,18 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("structure.load", "Structure Load", PLACE, load).when(selected).params(
             r#"{"index"?: n, "load"?: object ({"type": "force"|"moment"|"distributed", ...}), "remove"?: bool} → adds a load, replaces load `index`, or removes it"#,
         ),
+        CommandSpec::new("structure.splitMember", "Split Member", PLACE, split_member).when(selected).params(
+            r#"{"member": string, "at"?: num (from its a end, in the structure's length unit; default: the middle)} → splits the member by a new node: it keeps its name up to the node, a new member (same section) goes on to b with its end hinge; its loads go to the part they are on, a distributed load across the point in two pieces; returns structure.get with "node": the new node"#,
+        ),
+        CommandSpec::new("structure.joinNodes", "Join Nodes", PLACE, join_nodes).when(selected).params(
+            r#"{"node": string, "onto": string} → joins node `node` onto node `onto`: what used it (members, its support, its loads) uses `onto`, which keeps its own support; a member left with both ends on `onto`, or doubling another, goes with its loads"#,
+        ),
+        CommandSpec::new("structure.joinMembers", "Join Members", PLACE, join_members).when(selected).params(
+            r#"{"node"?: string, "members"?: [string, string] (the node they share)} → joins the two aligned members meeting at the node into one and removes the node (the inverse of structure.splitMember): the first along the line keeps its name and section, the other's loads move onto it; an error says why they can't be joined (not two members, not aligned, a support or hinge at the node, different sections); returns structure.get with "member": the member kept"#,
+        ),
+        CommandSpec::new("structure.reverseMember", "Reverse Member", PLACE, reverse_member).when(selected).params(
+            r#"{"member": string} → turns the member round (a ⇄ b, hingeA ⇄ hingeB), its loads staying where they are and acting the same way"#,
+        ),
     ]
 }
 
@@ -702,6 +714,124 @@ fn load(s: &mut Session, v: &Value) -> CmdResult {
             }
         }
         Ok(())
+    })
+}
+
+/// The selected structure changed by `f`, given it as written and as resolved (its numbers'
+/// values, for the geometry); stored and redrawn, returns `structure.get`.
+fn edit_resolved(s: &mut Session, f: impl FnOnce(&Structure, &Structure) -> Result<Structure, CmdError>) -> CmdResult {
+    select_base(s);
+    let (_, src) = selected_source(s).ok_or_else(|| CmdError::Disabled("select a structure first".into()))?;
+    let resolved = match super::calc::resolved_structure(s, &src) {
+        Some(r) => r.resolved,
+        None => {
+            let st = Structure::from_json(&src).map_err(|e| CmdError::Failed(format!("the structure can't be read: {e}")))?;
+            st.render(Some(&strix_calc::Worksheet::new(super::calc::options_now(s)))).resolved
+        }
+    };
+    edit(s, |st| {
+        *st = f(st, &resolved)?;
+        Ok(())
+    })
+}
+
+/// `r` (a `structure.get` result) with `key` set to `value`.
+fn with(mut r: Value, key: &str, value: String) -> Value {
+    if let Some(o) = r.as_object_mut() {
+        o.insert(key.to_string(), Value::String(value));
+    }
+    r
+}
+
+/// A member or node name param, which the structure must have.
+fn name_param<'a>(v: &'a Value, key: &str) -> Result<&'a str, CmdError> {
+    p::str(v, key).map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| CmdError::Params(format!("{key}: which one")))
+}
+
+/// `structure.splitMember`: a member split by a new node ([`strix_structure::edit::split_member`]).
+fn split_member(s: &mut Session, v: &Value) -> CmdResult {
+    let id = name_param(v, "member")?.to_string();
+    let at = match v.get("at") {
+        None | Some(Value::Null) => None,
+        Some(a) => Some(a.as_f64().filter(|a| a.is_finite()).ok_or_else(|| CmdError::Params("at: a number".into()))?),
+    };
+    let mut node = String::new();
+    let r = edit_resolved(s, |src, st| {
+        let m = st.member(&id).ok_or_else(|| CmdError::Params(format!("no member {id}")))?;
+        if src.nodes.len() >= 200 || src.members.len() >= 300 {
+            return Err(CmdError::Failed("the structure has as many nodes or members as it can".into()));
+        }
+        let len = st.length(m).unwrap_or(0.0);
+        let at = at.unwrap_or(len / 2.0);
+        let (out, n) = strix_structure::edit::split_member(src, st, &id, at)
+            .ok_or_else(|| CmdError::Params(format!("at: {at} is not inside member {id} (0 to {len})")))?;
+        node = n;
+        Ok(out)
+    })?;
+    Ok(with(r, "node", node))
+}
+
+/// `structure.joinNodes`: a node joined onto another ([`strix_structure::edit::merge_nodes`]).
+fn join_nodes(s: &mut Session, v: &Value) -> CmdResult {
+    let (from, onto) = (name_param(v, "node")?.to_string(), name_param(v, "onto")?.to_string());
+    edit_resolved(s, |src, _| {
+        for id in [&from, &onto] {
+            if src.node(id).is_none() {
+                return Err(CmdError::Params(format!("no node {id}")));
+            }
+        }
+        strix_structure::edit::merge_nodes(src, &from, &onto).ok_or_else(|| CmdError::Params("a node is joined onto another node".into()))
+    })
+}
+
+/// `structure.joinMembers`: two aligned members joined at the node they share
+/// ([`strix_structure::edit::join_members`]).
+fn join_members(s: &mut Session, v: &Value) -> CmdResult {
+    let node = p::str(v, "node").map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let members: Option<Vec<String>> = match v.get("members") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) if a.len() == 2 => {
+            Some(a.iter().filter_map(Value::as_str).map(|m| m.trim().to_string()).collect::<Vec<_>>()).filter(|m| m.len() == 2)
+        }
+        Some(_) => return Err(CmdError::Params("members: two member names".into())),
+    };
+    if node.is_none() && members.is_none() {
+        return Err(CmdError::Params("node: where the members meet (or members: the two)".into()));
+    }
+    let mut kept = String::new();
+    let r = edit_resolved(s, |src, st| {
+        let node = match (node, members) {
+            (Some(n), _) => n,
+            (None, Some(m)) => {
+                let (Some(p), Some(q)) = (m.first(), m.get(1)) else { return Err(CmdError::Params("members: two member names".into())) };
+                for id in [p, q] {
+                    if st.member(id).is_none() {
+                        return Err(CmdError::Params(format!("no member {id}")));
+                    }
+                }
+                strix_structure::edit::shared_node(st, p, q).ok_or_else(|| CmdError::Params(format!("members {p} and {q} do not share one node")))?
+            }
+            (None, None) => return Err(CmdError::Params("node: where the members meet".into())),
+        };
+        if st.node(&node).is_none() {
+            return Err(CmdError::Params(format!("no node {node}")));
+        }
+        let out = strix_structure::edit::join_members(src, st, &node).map_err(|e| CmdError::Failed(e.reason().to_string()))?;
+        // The member that kept its name: the one now running across where the node was.
+        kept = st.members.iter().find(|m| (m.a == node || m.b == node) && out.member(&m.id).is_some()).map(|m| m.id.clone()).unwrap_or_default();
+        Ok(out)
+    })?;
+    Ok(with(r, "member", kept))
+}
+
+/// `structure.reverseMember`: a member turned round, its loads in place ([`strix_structure::edit::reverse_member`]).
+fn reverse_member(s: &mut Session, v: &Value) -> CmdResult {
+    let id = name_param(v, "member")?.to_string();
+    edit_resolved(s, |src, st| {
+        if st.member(&id).is_none() {
+            return Err(CmdError::Params(format!("no member {id}")));
+        }
+        strix_structure::edit::reverse_member(src, st, &id).ok_or_else(|| CmdError::Failed(format!("member {id} has no length")))
     })
 }
 
