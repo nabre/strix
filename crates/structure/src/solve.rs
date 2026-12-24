@@ -739,6 +739,13 @@ fn members_of(st: &Structure, md: &Model, x: &[f64]) -> Vec<MemberResult> {
     members
 }
 
+/// Largest system solved: unknown displacements and rotations plus support constraints. Measured
+/// in release (2026-12): a 200-node, 300-member rigid frame fixed along one side (660 unknowns)
+/// solves in about 30 ms; the largest structure the limits admit (every member hinged at both
+/// ends, every node fixed: 1600 unknowns) took about 460 ms and is refused. A school structure
+/// has a few dozen.
+const MAX_SYSTEM: usize = 800;
+
 /// Analyses `st` (its numbers already resolved).
 pub fn analyse(st: &Structure) -> Analysis {
     analyse_released(st, &[])
@@ -759,6 +766,11 @@ pub fn analyse_released(st: &Structure, released: &[(usize, usize)]) -> Analysis
     };
     place_loads(st, &mut md, &mut warnings);
     constrain(st, &mut md, &mut warnings, released);
+    // The system is dense and solved by elimination (O(n³)), on every recalculation: past this
+    // size it would stall the app (see `MAX_SYSTEM`).
+    if md.eqs.saturating_add(md.constraints.len()) > MAX_SYSTEM {
+        return Analysis::failed(Status::Invalid("the structure is too large to solve".to_string()), warnings);
+    }
     let status = classify(&md);
     let truss = md.elems.iter().all(|e| e.hinged && e.loads.is_empty());
     if !status.is_solved() {

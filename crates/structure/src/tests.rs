@@ -1082,3 +1082,66 @@ fn the_free_body_names_keep_clear_of_the_member_and_the_arrows() {
         }
     }
 }
+
+/// A 20 × 10 grid of nodes (the most: 200) joined by the most members (300), each loaded.
+/// `worst`: every member hinged at both ends (an extra rotation per end) and every node fixed
+/// (200 supports, 600 constraints), the largest system the limits admit (1600 unknowns);
+/// otherwise a rigid frame fixed along its bottom row (660 unknowns).
+fn largest_structure(worst: bool) -> Structure {
+    let (cols, rows) = (20, 10);
+    let name = |c: usize, r: usize| format!("N{c}_{r}");
+    let mut st = Structure::default();
+    for r in 0..rows {
+        for c in 0..cols {
+            st.nodes.push(node(&name(c, r), c as f64, r as f64));
+        }
+    }
+    let mut pairs = Vec::new();
+    for r in 0..rows {
+        for c in 0..cols - 1 {
+            pairs.push((name(c, r), name(c + 1, r)));
+        }
+    }
+    for c in 0..cols {
+        for r in 0..rows - 1 {
+            pairs.push((name(c, r), name(c, r + 1)));
+        }
+    }
+    for (k, (a, b)) in pairs.into_iter().take(crate::MAX_MEMBERS).enumerate() {
+        let id = format!("M{k}");
+        st.loads.push(uniform(&id, 1.0));
+        st.members.push(Member { hinge_a: worst, hinge_b: worst, ..member(&id, &a, &b) });
+    }
+    let fixed: Vec<String> = st.nodes.iter().filter(|n| worst || n.y.value == 0.0).map(|n| n.id.clone()).collect();
+    st.supports = fixed.iter().map(|n| support(n, SupportKind::Fixed, 0.0)).collect();
+    assert_eq!(st.nodes.len(), crate::MAX_NODES);
+    assert_eq!(st.members.len(), crate::MAX_MEMBERS);
+    st
+}
+
+/// The largest structure the limits admit would take about half a second on every
+/// recalculation (measured in release): it is refused, quickly and in words, without a panic.
+#[test]
+fn largest_structure_is_refused() {
+    let t = std::time::Instant::now();
+    let an = analyse(&largest_structure(true));
+    let took = t.elapsed();
+    assert_eq!(an.status, Status::Invalid("the structure is too large to solve".to_string()));
+    assert!(an.reactions.is_empty() && an.members.is_empty());
+    // Refused before the system is built: well under the time a solve would take, even in debug.
+    assert!(took < std::time::Duration::from_millis(200), "refusing took {took:?}");
+}
+
+/// A large rigid frame under the size limit is solved within 200 ms in release
+/// (`cargo test --release -p strix-structure large_frame_solves_quickly -- --ignored`).
+#[test]
+#[ignore = "timing: run in release with --ignored"]
+fn large_frame_solves_quickly() {
+    let st = largest_structure(false);
+    let t = std::time::Instant::now();
+    let an = analyse(&st);
+    let took = t.elapsed();
+    eprintln!("large frame: {:?} in {took:?}", an.status);
+    assert!(an.status.is_solved(), "{:?}", an.status);
+    assert!(took < std::time::Duration::from_millis(200), "solving took {took:?}");
+}
