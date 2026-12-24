@@ -470,7 +470,7 @@ Table",
                 crate::widgets::MenuButtonOptions::new("numberFormat", Some("Rounding"), "How results are rounded", false, "calc.options"),
                 |ui, app| {
                     let eff = wordcraft_engine::cmd::calc::resolved_options(&app.session);
-                    let count = wordcraft_engine::cmd::calc::count_name(eff.count);
+                    let count = eff.count.name();
                     mi_check(ui, app, "Automatic (Decimals, Significant Below 1)", count == "auto", "calc.options", json!({"count": "auto"}));
                     mi_check(ui, app, "Decimal Places", count == "decimals", "calc.options", json!({"count": "decimals"}));
                     mi_check(ui, app, "Significant Digits", count == "significant", "calc.options", json!({"count": "significant"}));

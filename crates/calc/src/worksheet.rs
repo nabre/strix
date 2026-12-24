@@ -192,6 +192,27 @@ pub enum Count {
     Significant,
 }
 
+impl Count {
+    /// The mode named `auto`, `decimals` or `significant`.
+    pub fn from_name(name: &str) -> Option<Count> {
+        match name {
+            "auto" => Some(Count::Auto),
+            "decimals" => Some(Count::Decimals),
+            "significant" => Some(Count::Significant),
+            _ => None,
+        }
+    }
+
+    /// The mode's name: `auto`, `decimals` or `significant`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Count::Auto => "auto",
+            Count::Decimals => "decimals",
+            Count::Significant => "significant",
+        }
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Options {

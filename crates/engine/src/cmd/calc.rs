@@ -176,7 +176,7 @@ impl CalcOverrides {
         if let Some(d) = &mut self.digits {
             *d = (*d).min(15);
         }
-        if self.count.as_deref().is_some_and(|c| !matches!(c, "auto" | "decimals" | "significant")) {
+        if self.count.as_deref().is_some_and(|c| Count::from_name(c).is_none()) {
             self.count = None;
         }
         if self.layout.as_deref().is_some_and(|l| Layout::from_name(l).is_none()) {
@@ -188,10 +188,7 @@ impl CalcOverrides {
         Self {
             uncertainty: Some(strix_calc::UncertaintyMode::from_name(&prefs.calc_uncertainty).unwrap_or_default().name().into()),
             digits: Some(prefs.calc_digits.min(15)),
-            count: Some(match prefs.calc_count.as_str() {
-                "decimals" | "significant" => prefs.calc_count.clone(),
-                _ => "auto".to_string(),
-            }),
+            count: Some(Count::from_name(&prefs.calc_count).unwrap_or_default().name().to_string()),
             zeros: Some(prefs.calc_zeros),
             steps: Some(prefs.calc_steps),
             layout: Some(Layout::from_name(&prefs.calc_layout).unwrap_or_default().name().to_string()),
@@ -213,6 +210,48 @@ impl CalcOverrides {
             && self.step.as_deref().is_none_or(|st| st == "none")
     }
 
+    /// Takes every field `patch` sets over this one's.
+    pub fn merge(&mut self, patch: &CalcOverrides) {
+        fn take<T: Clone>(to: &mut Option<T>, from: &Option<T>) {
+            if from.is_some() {
+                to.clone_from(from);
+            }
+        }
+        take(&mut self.digits, &patch.digits);
+        take(&mut self.count, &patch.count);
+        take(&mut self.zeros, &patch.zeros);
+        take(&mut self.steps, &patch.steps);
+        take(&mut self.layout, &patch.layout);
+        take(&mut self.uncertainty, &patch.uncertainty);
+        take(&mut self.decimal_comma, &patch.decimal_comma);
+        take(&mut self.step, &patch.step);
+        take(&mut self.step_mode, &patch.step_mode);
+        take(&mut self.hidden, &patch.hidden);
+    }
+
+    /// Writes the fields preferences hold (digits, count, zeros, steps, layout, uncertainty)
+    /// that are set here.
+    pub fn write_prefs(&self, prefs: &mut crate::Prefs) {
+        if let Some(d) = self.digits {
+            prefs.calc_digits = d.min(15);
+        }
+        if let Some(c) = &self.count {
+            prefs.calc_count.clone_from(c);
+        }
+        if let Some(z) = self.zeros {
+            prefs.calc_zeros = z;
+        }
+        if let Some(st) = self.steps {
+            prefs.calc_steps = st;
+        }
+        if let Some(l) = &self.layout {
+            prefs.calc_layout.clone_from(l);
+        }
+        if let Some(u) = &self.uncertainty {
+            prefs.calc_uncertainty.clone_from(u);
+        }
+    }
+
     pub fn apply_to(&self, o: &mut Options) {
         if let Some(u) = self.uncertainty.as_deref().and_then(strix_calc::UncertaintyMode::from_name) {
             o.uncertainty = u;
@@ -220,8 +259,8 @@ impl CalcOverrides {
         if let Some(d) = self.digits {
             o.digits = d.min(15);
         }
-        if let Some(c) = &self.count {
-            o.count = count(c);
+        if let Some(c) = self.count.as_deref().and_then(Count::from_name) {
+            o.count = c;
         }
         if let Some(z) = self.zeros {
             o.zeros = z;
@@ -284,15 +323,9 @@ fn parse_eq_overrides(raw: Option<&str>) -> Option<CalcOverrides> {
 }
 
 fn prefs_options(s: &Session) -> Options {
-    Options {
-        uncertainty: strix_calc::UncertaintyMode::from_name(&s.prefs.calc_uncertainty).unwrap_or_default(),
-        digits: s.prefs.calc_digits.min(15),
-        count: count(&s.prefs.calc_count),
-        zeros: s.prefs.calc_zeros,
-        steps: s.prefs.calc_steps,
-        layout: layout_pref(s),
-        ..Options::default()
-    }
+    let mut o = Options::default();
+    CalcOverrides::from_prefs(&s.prefs).apply_to(&mut o);
+    o
 }
 
 /// Document-level resolved options (`Document > Prefs`). Numbers are written with a decimal
@@ -323,15 +356,6 @@ pub fn resolved_options(s: &Session) -> Options {
     o
 }
 
-/// Stable identifier of a [`Count`] mode (`auto`, `decimals`, `significant`).
-pub fn count_name(c: Count) -> &'static str {
-    match c {
-        Count::Auto => "auto",
-        Count::Decimals => "decimals",
-        Count::Significant => "significant",
-    }
-}
-
 fn call_overrides(v: &Value) -> CalcOverrides {
     CalcOverrides {
         uncertainty: p::str(v, "uncertainty").and_then(strix_calc::UncertaintyMode::from_name).map(|u| u.name().into()),
@@ -355,19 +379,6 @@ fn options(s: &Session, v: &Value) -> Options {
     let mut o = doc_options(s);
     call_overrides(v).apply_to(&mut o);
     o
-}
-
-/// The layout preference (`calc.layout`); anything but `lines` is inline.
-fn layout_pref(s: &Session) -> Layout {
-    Layout::from_name(&s.prefs.calc_layout).unwrap_or_default()
-}
-
-fn count(name: &str) -> Count {
-    match name {
-        "decimals" => Count::Decimals,
-        "significant" => Count::Significant,
-        _ => Count::Auto,
-    }
 }
 
 fn apply_scoped_change(
@@ -410,13 +421,7 @@ fn apply_scoped_change(
         }
         Some("prefs") => {
             if reset {
-                let d = crate::Prefs::default();
-                s.prefs.calc_digits = d.calc_digits;
-                s.prefs.calc_count = d.calc_count;
-                s.prefs.calc_zeros = d.calc_zeros;
-                s.prefs.calc_steps = d.calc_steps;
-                s.prefs.calc_layout = d.calc_layout;
-                s.prefs.calc_uncertainty = d.calc_uncertainty;
+                CalcOverrides::from_prefs(&crate::Prefs::default()).write_prefs(&mut s.prefs);
             } else {
                 let base = prefs_options(s);
                 mutate_prefs(&mut s.prefs, base);
@@ -492,9 +497,8 @@ fn set_options(s: &mut Session, v: &Value) -> CmdResult {
         ),
     };
     let digits = p::u64(v, "digits").map(|d| u8::try_from(d.min(15)).unwrap_or(3));
-    let count_str = match p::str(v, "count") {
-        Some(c) if matches!(c, "auto" | "decimals" | "significant") => Some(c.to_string()),
-        Some(_) => return Err(CmdError::Params("count is auto, decimals or significant".into())),
+    let count = match p::str(v, "count") {
+        Some(c) => Some(Count::from_name(c).ok_or_else(|| CmdError::Params("count is auto, decimals or significant".into()))?),
         None => None,
     };
     let zeros = p::bool(v, "zeros");
@@ -511,62 +515,24 @@ fn set_options(s: &mut Session, v: &Value) -> CmdResult {
         Some(name) => Some(Layout::from_name(name).ok_or_else(|| CmdError::Params("layout is inline or lines".into()))?),
         None => None,
     };
-    let scope = apply_scoped_change(
-        s,
-        v,
-        |c, _| {
-            if let Some(u) = uncertainty {
-                c.uncertainty = Some(u.name().into());
-            }
-            if let Some(d) = digits {
-                c.digits = Some(d);
-            }
-            if let Some(cnt) = &count_str {
-                c.count = Some(cnt.clone());
-            }
-            if let Some(z) = zeros {
-                c.zeros = Some(z);
-            }
-            if let Some(st) = steps {
-                c.steps = Some(st);
-            }
-            if let Some(l) = layout {
-                c.layout = Some(l.name().to_string());
-            }
-            if let Some(st) = &step {
-                c.step = Some(st.clone());
-            }
-            if let Some(m) = step_mode {
-                c.step_mode = Some(m.name().to_string());
-            }
-        },
-        |pr, _| {
-            if let Some(u) = uncertainty {
-                pr.calc_uncertainty = u.name().into();
-            }
-            if let Some(d) = digits {
-                pr.calc_digits = d;
-            }
-            if let Some(cnt) = &count_str {
-                pr.calc_count.clone_from(cnt);
-            }
-            if let Some(z) = zeros {
-                pr.calc_zeros = z;
-            }
-            if let Some(st) = steps {
-                pr.calc_steps = st;
-            }
-            if let Some(l) = layout {
-                pr.calc_layout = l.name().to_string();
-            }
-        },
-    )?;
+    let patch = CalcOverrides {
+        uncertainty: uncertainty.map(|u| u.name().to_string()),
+        digits,
+        count: count.map(|c| c.name().to_string()),
+        zeros,
+        steps,
+        layout: layout.map(|l| l.name().to_string()),
+        step,
+        step_mode: step_mode.map(|m| m.name().to_string()),
+        ..CalcOverrides::default()
+    };
+    let scope = apply_scoped_change(s, v, |c, _| c.merge(&patch), |pr, _| patch.write_prefs(pr))?;
     let report = recalculate_now(s);
     let eff = resolved_options(s);
     Ok(json!({
         "uncertainty": eff.uncertainty.name(),
         "digits": eff.digits,
-        "count": count_name(eff.count),
+        "count": eff.count.name(),
         "zeros": eff.zeros,
         "steps": eff.steps,
         "layout": eff.layout.name(),
