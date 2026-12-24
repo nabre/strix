@@ -21,6 +21,7 @@ use crate::{CmdError, CmdResult, Session, p};
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+/// `bytes` in standard Base64, with padding.
 pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -67,6 +68,8 @@ fn unique_part(part: String, used: &mut Vec<String>) -> String {
     out
 }
 
+/// The names of the variants a pack is made of: the most any exercise has, each named after the
+/// first exercise that names it (`A` alone when none has variants).
 pub(super) fn collect_variant_names(s: &Session) -> Vec<String> {
     let layout = scan(s);
     let max_v = layout.exercises.iter().map(|e| e.data.variants.len()).max().unwrap_or(0);
@@ -85,6 +88,8 @@ pub(super) fn collect_variant_names(s: &Session) -> Vec<String> {
         .collect()
 }
 
+/// Makes variant `vi` (0-based) active in every exercise of `sess` that has variants (its last
+/// one when it has fewer).
 pub(super) fn apply_variant_to_session(sess: &mut Session, vi: usize) {
     let layout = scan(sess);
     for (ei, ex) in layout.exercises.iter().enumerate() {
@@ -184,6 +189,8 @@ fn synoptic_cell(text: &str, align: Align, bold: bool, width: f32) -> Cell {
     c
 }
 
+/// Appends to the teacher's copy a synoptic table of the answers (`per_variant`), one column per
+/// variant, on a new page under its heading.
 fn append_synoptic_table(teacher: &mut Session, variant_names: &[String], per_variant: &[Vec<(String, String)>]) {
     let Some(first_col) = per_variant.first() else { return };
     if first_col.is_empty() {
