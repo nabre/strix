@@ -154,34 +154,17 @@ fn charge(budget: &mut usize, n: usize) -> Result<(), CalcError> {
 /// taken from `budget` before it is built.
 fn open(e: &Expr, scope: &Scope, depth: usize, budget: &mut usize) -> Result<Expr, CalcError> {
     charge(budget, 1)?;
-    let mut go = |a: &Expr| open(a, scope, depth, budget);
-    Ok(match e {
-        Expr::Apply(name, args) => {
-            let args = args.iter().map(&mut go).collect::<Result<Vec<_>, _>>()?;
-            match scope.function(name) {
-                Some(f) if f.params.len() == args.len() && depth < MAX_OPEN_DEPTH => {
-                    let pairs: Vec<(&str, &Expr)> = f.params.iter().map(String::as_str).zip(args.iter()).collect();
-                    let body = substitute(&f.body, &pairs, scope, budget)?;
-                    open(&body, scope, depth + 1, budget)?
-                }
-                _ => Expr::Apply(name.clone(), args),
-            }
-        }
-        Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
-        Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Call(f, args) => Expr::Call(*f, args.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Vector(items) => Expr::Vector(items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Index(a, b) => Expr::Index(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Range(a, b) => Expr::Range(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Nary(n) => Expr::Nary(Nary {
-            op: n.op,
-            var: n.var.clone(),
-            from: n.from.as_deref().map(&mut go).transpose()?.map(Box::new),
-            to: n.to.as_deref().map(&mut go).transpose()?.map(Box::new),
-            body: Box::new(go(&n.body)?),
-        }),
-        Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => e.clone(),
-    })
+    let opened = e.try_map_children(|a| open(a, scope, depth, budget))?;
+    if let Expr::Apply(name, args) = &opened
+        && let Some(f) = scope.function(name)
+        && f.params.len() == args.len()
+        && depth < MAX_OPEN_DEPTH
+    {
+        let pairs: Vec<(&str, &Expr)> = f.params.iter().map(String::as_str).zip(args.iter()).collect();
+        let body = substitute(&f.body, &pairs, scope, budget)?;
+        return open(&body, scope, depth + 1, budget);
+    }
+    Ok(opened)
 }
 
 /// The number of nodes of `e`.
@@ -190,19 +173,7 @@ fn size(e: &Expr) -> usize {
     let mut stack = vec![e];
     while let Some(e) = stack.pop() {
         n = n.saturating_add(1);
-        match e {
-            Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => {}
-            Expr::Neg(a) => stack.push(a),
-            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                stack.push(a);
-                stack.push(b);
-            }
-            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
-            Expr::Nary(nary) => {
-                stack.extend([&nary.from, &nary.to].into_iter().flatten().map(|b| &**b));
-                stack.push(&nary.body);
-            }
-        }
+        stack.extend(e.children());
     }
     n
 }
@@ -220,13 +191,6 @@ fn substitute(body: &Expr, pairs: &[(&str, &Expr)], scope: &Scope, budget: &mut 
     charge(budget, 1)?;
     let mut go = |a: &Expr| substitute(a, pairs, scope, budget);
     Ok(match body {
-        Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
-        Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Call(f, items) => Expr::Call(*f, items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Apply(name, items) => Expr::Apply(name.clone(), items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Vector(items) => Expr::Vector(items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Index(a, b) => Expr::Index(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Range(a, b) => Expr::Range(Box::new(go(a)?), Box::new(go(b)?)),
         Expr::Nary(n) => {
             let from = n.from.as_deref().map(&mut go).transpose()?.map(Box::new);
             let to = n.to.as_deref().map(&mut go).transpose()?.map(Box::new);
@@ -241,7 +205,7 @@ fn substitute(body: &Expr, pairs: &[(&str, &Expr)], scope: &Scope, budget: &mut 
             let operand = substitute(&operand, &inner, scope, budget)?;
             Expr::Nary(Nary { op: n.op, var, from, to, body: Box::new(operand) })
         }
-        Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => body.clone(),
+        _ => body.try_map_children(go)?,
     })
 }
 
@@ -269,21 +233,10 @@ fn all_names(e: &Expr, out: &mut Vec<String>) {
                     push(i, out);
                 }
             }
-            Expr::Num(_) | Expr::Unit(_) => {}
-            Expr::Neg(a) => stack.push(a),
-            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                stack.push(a);
-                stack.push(b);
-            }
-            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
-            Expr::Nary(nary) => {
-                if let Some(v) = &nary.var {
-                    push(v, out);
-                }
-                stack.extend([&nary.from, &nary.to].into_iter().flatten().map(|b| &**b));
-                stack.push(&nary.body);
-            }
+            Expr::Nary(Nary { var: Some(v), .. }) => push(v, out),
+            _ => {}
         }
+        stack.extend(e.children());
     }
 }
 
@@ -318,20 +271,12 @@ fn rename_bound(e: &Expr, old: &str, new: &str, scope: &Scope, budget: &mut usiz
             Some((base, i)) if i == old && scope.get(n).is_none() => Expr::Name(format!("{base}_{new}")),
             _ => e.clone(),
         },
-        Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
-        Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Call(f, items) => Expr::Call(*f, items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Apply(name, items) => Expr::Apply(name.clone(), items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Vector(items) => Expr::Vector(items.iter().map(&mut go).collect::<Result<_, _>>()?),
-        Expr::Index(a, b) => Expr::Index(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Range(a, b) => Expr::Range(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Nary(n) => {
+        Expr::Nary(n) if n.var.as_deref() == Some(old) => {
             let from = n.from.as_deref().map(&mut go).transpose()?.map(Box::new);
             let to = n.to.as_deref().map(&mut go).transpose()?.map(Box::new);
-            let body = if n.var.as_deref() == Some(old) { (*n.body).clone() } else { go(&n.body)? };
-            Expr::Nary(Nary { op: n.op, var: n.var.clone(), from, to, body: Box::new(body) })
+            Expr::Nary(Nary { op: n.op, var: n.var.clone(), from, to, body: n.body.clone() })
         }
-        Expr::Num(_) | Expr::Unit(_) => e.clone(),
+        _ => e.try_map_children(go)?,
     })
 }
 
@@ -426,17 +371,7 @@ pub(crate) fn has_data(e: &Expr, defined: &dyn Fn(&str) -> bool) -> bool {
         match e {
             Expr::Num(_) | Expr::Unit(_) => return true,
             Expr::Name(n) if defined(n) => return true,
-            Expr::Name(_) => {}
-            Expr::Neg(a) => stack.push(a),
-            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                stack.push(a);
-                stack.push(b);
-            }
-            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
-            Expr::Nary(n) => {
-                stack.extend([&n.from, &n.to].into_iter().flatten().map(|b| &**b));
-                stack.push(&n.body);
-            }
+            _ => stack.extend(e.children()),
         }
     }
     false

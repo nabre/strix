@@ -554,23 +554,14 @@ impl Worksheet {
                         out.push(n.clone());
                     }
                 }
-                Expr::Name(_) | Expr::Num(_) => {}
-                Expr::Neg(a) => stack.push(a),
-                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                    stack.push(b);
-                    stack.push(a);
-                }
                 Expr::Call(f, args) if f.is_rounding() => {
                     stack.extend(args.iter().take(2));
                     if let Some(u_expr) = args.get(2) {
                         Self::collect_unit_names(u_expr, &mut out);
                     }
                 }
-                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
-                Expr::Nary(n) => {
-                    stack.extend([&n.from, &n.to].into_iter().flatten().map(|b| &**b));
-                    stack.push(&n.body);
-                }
+                // Reversed, so the first child written is the first taken.
+                _ => stack.extend(e.children().rev()),
             }
         }
         out
@@ -1309,13 +1300,6 @@ impl Worksheet {
                 return;
             }
             match e {
-                Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => {}
-                Expr::Neg(a) => walk(ws, a, skip, out, depth + 1),
-                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                    walk(ws, a, skip, out, depth + 1);
-                    walk(ws, b, skip, out, depth + 1);
-                }
-                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| walk(ws, a, skip, out, depth + 1)),
                 Expr::Nary(n) if matches!(n.op, '∑' | '∏') => {
                     let mut names = Vec::new();
                     ws.free_names_in(e, &mut names);
@@ -1332,6 +1316,7 @@ impl Worksheet {
                     }
                 }
                 Expr::Nary(n) => walk(ws, &n.body, skip, out, depth + 1),
+                _ => e.children().for_each(|c| walk(ws, c, skip, out, depth + 1)),
             }
         }
         let mut out = Vec::new();
@@ -1668,7 +1653,6 @@ impl Worksheet {
                 return;
             }
             match expr {
-                Expr::Num(_) | Expr::Unit(_) => {}
                 Expr::Name(n) => {
                     let n = match n.split_once('_') {
                         Some((base, index)) if !base.is_empty() && bound.iter().any(|b| b == index) && ws.scope.get(n).is_none() => base,
@@ -1678,15 +1662,7 @@ impl Worksheet {
                         out.push(n.to_string());
                     }
                 }
-                Expr::Neg(e) => walk(ws, e, bound, out, depth + 1),
-                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                    walk(ws, a, bound, out, depth + 1);
-                    walk(ws, b, bound, out, depth + 1);
-                }
                 Expr::Call(f, args) if f.is_rounding() => args.iter().take(2).for_each(|a| walk(ws, a, bound, out, depth + 1)),
-                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => {
-                    args.iter().for_each(|a| walk(ws, a, bound, out, depth + 1));
-                }
                 Expr::Nary(n) => {
                     for e in [&n.from, &n.to].into_iter().flatten() {
                         walk(ws, e, bound, out, depth + 1);
@@ -1702,6 +1678,7 @@ impl Worksheet {
                         walk(ws, &n.body, bound, out, depth + 1);
                     }
                 }
+                _ => expr.children().for_each(|c| walk(ws, c, bound, out, depth + 1)),
             }
         }
         walk(self, expr, &mut Vec::new(), out, 0);
@@ -2745,24 +2722,12 @@ fn bound_names(expr: &Expr, out: &mut Vec<String>, depth: usize) {
     if depth > crate::MAX_DEPTH {
         return;
     }
-    match expr {
-        Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => {}
-        Expr::Neg(e) => bound_names(e, out, depth + 1),
-        Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-            bound_names(a, out, depth + 1);
-            bound_names(b, out, depth + 1);
-        }
-        Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| bound_names(a, out, depth + 1)),
-        Expr::Nary(n) => {
-            if let Some(var) = n.var.as_ref().filter(|v| !out.contains(v)) {
-                out.push(var.clone());
-            }
-            for e in [&n.from, &n.to].into_iter().flatten() {
-                bound_names(e, out, depth + 1);
-            }
-            bound_names(&n.body, out, depth + 1);
-        }
+    if let Expr::Nary(n) = expr
+        && let Some(var) = n.var.as_ref().filter(|v| !out.contains(v))
+    {
+        out.push(var.clone());
     }
+    expr.children().for_each(|c| bound_names(c, out, depth + 1));
 }
 
 /// Indices of the tokens outside any brackets that match `pred` (all of them when the brackets
@@ -3079,15 +3044,10 @@ fn starts_with_number(tokens: &[Token]) -> bool {
     matches!(tokens.get(skip).map(|t| &t.tok), Some(Tok::Num(_) | Tok::LBracket)) || tokens.get(skip..).is_some_and(|ts| stale_matrix(ts) > 0)
 }
 
-/// True when `expr` calls a user function (one [`inline_calls`] could not open).
+/// True when `expr` calls a user function (one [`inline_calls`] could not open), also inside a
+/// `∑`/`∏`.
 fn has_call(expr: &Expr) -> bool {
-    match expr {
-        Expr::Apply(..) => true,
-        Expr::Neg(a) => has_call(a),
-        Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => has_call(a) || has_call(b),
-        Expr::Call(_, args) | Expr::Vector(args) => args.iter().any(has_call),
-        _ => false,
-    }
+    matches!(expr, Expr::Apply(..)) || expr.children().any(has_call)
 }
 
 /// True when `expr` reads `x`.
@@ -3133,4 +3093,37 @@ fn agree(a: &Value, b: &Value, opts: &Options) -> Result<(), CalcError> {
         return Ok(());
     }
     Err(CalcError::NotEqual { left: format_value(a, opts), right: format_value(b, opts) })
+}
+
+#[cfg(test)]
+mod visit_tests {
+    use super::*;
+    use crate::parser::parse_env;
+
+    fn expr(text: &str) -> Expr {
+        let tokens = lex(text, false).unwrap();
+        parse_env(&tokens, text.chars().count(), &|n| matches!(n, "f" | "g"), &|_| false).unwrap()
+    }
+
+    #[test]
+    fn has_call_looks_inside_sums_and_products() {
+        assert!(has_call(&expr("1 + f(2)")));
+        assert!(has_call(&expr("1 + ∑_(i=1)^3▒g(i)")));
+        assert!(has_call(&expr("∏_(i=1)^g(2)▒i")));
+        assert!(!has_call(&expr("1 + ∑_(i=1)^3▒i^2")));
+    }
+
+    #[test]
+    fn children_come_in_written_order_and_map_back_to_the_same_node() {
+        let e = expr("∑_(i=a)^b▒c");
+        let names: Vec<&Expr> = e.children().collect();
+        assert_eq!(names, [&Expr::Name("a".into()), &Expr::Name("b".into()), &Expr::Name("c".into())]);
+        assert_eq!(e.try_map_children(|c| Ok::<_, ()>(c.clone())), Ok(e.clone()));
+        let upper = expr("[a; b]").try_map_children(|c| match c {
+            Expr::Name(n) => Ok(Expr::Name(n.to_uppercase())),
+            _ => Err(()),
+        });
+        assert_eq!(upper, Ok(expr("[A; B]")));
+        assert_eq!(expr("[a; 1]").try_map_children(|c| if let Expr::Name(_) = c { Ok(c.clone()) } else { Err(()) }), Err(()));
+    }
 }
