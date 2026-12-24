@@ -35,6 +35,7 @@ fn variant_statements_at(ex: &Exercise, v_idx: usize) -> Vec<String> {
     ex.data.items.iter().map(|i| i.statement_in(v_idx)).filter(|s| !s.is_empty()).collect()
 }
 
+/// Reports subdocuments of a master document whose file is missing.
 fn check_subdocuments(s: &Session, out: &mut Vec<CheckIssue>) {
     for r in s.doc.control_ranges(StoryRef::Body) {
         if r.depth != 0 || !r.control.block {
@@ -77,6 +78,9 @@ fn symbol_mentioned(text: &str, symbol: &str) -> bool {
     false
 }
 
+/// Reports, for exercise `ex`, multiple choices without a correct option or with duplicate options,
+/// data whose variants give units of different quantities, calculation errors by variant and
+/// results differing from those expected.
 fn check_exercise_variants_and_choices(s: &Session, layout: &Layout, e_idx: usize, ex: &Exercise, out: &mut Vec<CheckIssue>) {
     let v_names: Vec<String> = if ex.data.variants.is_empty() { vec!["A".to_string()] } else { ex.data.variants.clone() };
     let single_unvaried = ex.data.variants.len() <= 1;
@@ -182,6 +186,7 @@ fn check_exercise_variants_and_choices(s: &Session, layout: &Layout, e_idx: usiz
     }
 }
 
+/// Reports the initial data of exercise `ex` that no formula, expression or text uses.
 fn check_unused_data(s: &Session, layout: &Layout, e_idx: usize, ex: &Exercise, out: &mut Vec<CheckIssue>) {
     if ex.data.items.is_empty() {
         return;
@@ -219,6 +224,7 @@ fn check_unused_data(s: &Session, layout: &Layout, e_idx: usize, ex: &Exercise, 
     }
 }
 
+/// Reports the questions of exercise `ex` with no solution: an empty answer or working.
 fn check_missing_solutions(s: &Session, layout: &Layout, e_idx: usize, ex: &Exercise, out: &mut Vec<CheckIssue>) {
     let its = items(s, layout, e_idx);
     if ex.kind.quiz() || its.iter().any(|i| i.answer.is_some()) {
@@ -292,6 +298,8 @@ fn check_missing_solutions(s: &Session, layout: &Layout, e_idx: usize, ex: &Exer
     }
 }
 
+/// Reports exercises with no points in the scores table, or points there that differ from their
+/// questions'.
 fn check_scores_consistency(s: &Session, layout: &Layout, out: &mut Vec<CheckIssue>) {
     let Some((table_block, rows)) = super::scores::row_points(s) else { return };
     // A worked example has no row there: it isn't graded.
@@ -323,6 +331,7 @@ fn check_scores_consistency(s: &Session, layout: &Layout, out: &mut Vec<CheckIss
     }
 }
 
+/// Reports when the exercises' durations don't add up to the document's.
 fn check_durations(s: &Session, layout: &Layout, out: &mut Vec<CheckIssue>) {
     let ex_durations: Vec<u32> = layout.exercises.iter().filter_map(|e| e.data.duration).collect();
     if ex_durations.is_empty() {
@@ -343,6 +352,8 @@ fn check_durations(s: &Session, layout: &Layout, out: &mut Vec<CheckIssue>) {
     }
 }
 
+/// Reports solutions taller than the answer space they are written in, and variants whose
+/// students' copy has another number of pages.
 fn check_layout_metrics(s: &Session, layout: &Layout, out: &mut Vec<CheckIssue>) {
     if layout.exercises.is_empty() {
         return;
