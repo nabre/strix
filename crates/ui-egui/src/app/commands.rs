@@ -154,6 +154,9 @@ impl WordApp {
         if let Some(downloaded) = crate::strix_save::download_pack(self, id, &params) {
             return downloaded;
         }
+        if let Some(downloaded) = crate::strix_save::download_moodle(self, id, &params) {
+            return downloaded;
+        }
         // Web: saving and exporting become downloads.
         if self.services.download.is_some() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng") {
             let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.web_save_name(id));
@@ -439,6 +442,7 @@ impl WordApp {
                 | "file.exportPdf"
                 | "file.exportPng"
                 | "file.exportPack"
+                | "exercise.exportMoodle"
                 | "file.printPdf"
                 | "file.print"
                 | "file.printMarkup"
@@ -522,6 +526,14 @@ impl WordApp {
                 "exportPack" => {
                     let name = format!("{}_pack.zip", self.title_stem());
                     let after = crate::file_dialogs::AfterPick::WithPath { command: "file.exportPack" };
+                    let req = crate::file_dialogs::FileDialogRequest::Save { name, dir: None, native_only: None };
+                    if let crate::file_dialogs::Asked::Done(Err(e)) = self.ask_file(req, after) {
+                        self.status(e);
+                    }
+                }
+                "exportMoodle" => {
+                    let name = format!("{}_moodle.xml", self.title_stem());
+                    let after = crate::file_dialogs::AfterPick::WithPath { command: "exercise.exportMoodle" };
                     let req = crate::file_dialogs::FileDialogRequest::Save { name, dir: None, native_only: None };
                     if let crate::file_dialogs::Asked::Done(Err(e)) = self.ask_file(req, after) {
                         self.status(e);

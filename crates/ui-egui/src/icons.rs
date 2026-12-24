@@ -1666,6 +1666,13 @@ fn paint_view_and_tables(pen: &Pen, name: &str) -> bool {
             pen.line_c(&[(10.5, 12.0), (18.0, 12.0)], a);
             pen.line_c(&[(15.0, 9.0), (18.0, 12.0), (15.0, 15.0)], a);
         }
+        // Questions going out: a page with a question mark, an arrow leaving it.
+        "exportMoodle" => {
+            pen.rect(2.5, 3.5, 12.5, 16.5, c);
+            pen.text(7.5, 10.0, 9.0, "?", a, true);
+            pen.line_c(&[(11.0, 12.5), (18.0, 12.5)], a);
+            pen.line_c(&[(15.0, 9.5), (18.0, 12.5), (15.0, 15.5)], a);
+        }
         "generateVariants" => {
             pen.rect(2.5, 4.0, 9.5, 13.0, c);
             pen.text(6.0, 8.5, 7.5, "A", c, true);

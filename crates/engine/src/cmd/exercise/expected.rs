@@ -81,6 +81,11 @@ impl Expected {
             }
     }
 
+    /// The tolerance as entered (`1%`, `0.1 cm`).
+    pub(super) fn tolerance(&self) -> Option<&str> {
+        self.tolerance.as_deref()
+    }
+
     pub(super) fn value_for(&self, variant: &str) -> Option<&str> {
         match &self.value {
             ExpectedValue::Shared(value) => Some(value),

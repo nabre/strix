@@ -108,6 +108,35 @@ fn deliver_pack(app: &mut crate::WordApp, params: &serde_json::Value) -> Result<
     Ok(json!({"downloaded": name, "bytes": bytes.len(), "files": res["files"]}))
 }
 
+/// Teaching › Export to Moodle in the browser (`exercise.exportMoodle` without `returnBytes`): the
+/// Moodle XML file is downloaded. `None` for any other command, or on the desktop.
+pub(crate) fn download_moodle(app: &mut crate::WordApp, id: &str, params: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+    use serde_json::{Value, json};
+    if app.services.download.is_none() || id != "exercise.exportMoodle" || params.get("returnBytes").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let mut p = params.clone();
+    p["returnBytes"] = json!(true);
+    let res = match app.session.run(id, &p) {
+        Ok(res) => res,
+        Err(e) => return Some(Err(e.to_string())),
+    };
+    let xml = res["xml"].as_str().unwrap_or_default().to_string();
+    let raw_name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("{}_moodle.xml", app.title_stem()));
+    let name = if raw_name.to_ascii_lowercase().ends_with(".xml") { raw_name } else { format!("{raw_name}.xml") };
+    let delivered = match (&app.services.host_save, &app.services.download) {
+        (Some(host), _) => host(&name, xml.as_bytes(), false),
+        (None, Some(download)) => download(&name, xml.as_bytes()),
+        (None, None) => Ok(()),
+    };
+    if let Err(e) = delivered {
+        let msg = i18n::fmt(tl!("Couldn't download {name}: {error}"), &[("name", &name), ("error", &e)]);
+        app.status(msg.clone());
+        return Some(Err(msg));
+    }
+    Some(Ok(json!({"downloaded": name, "bytes": xml.len(), "questions": res["questions"], "skipped": res["skipped"]})))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

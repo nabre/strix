@@ -366,7 +366,7 @@ Exercise with its menu of kinds, **Exercise Tools**, which brings up the Exercis
 the exercises, the Series tab, and Frontispiece; everything else about an exercise is on the
 contextual tabs below), **Archive** (Exercise Bank, [archive.md](archive.md)), **Scores** (Scores
 Table, Add Criterion, Remove Criterion, the **Grading Scale** menu, Total Score), **Assessment**
-(Check Assessment, Export Pack: [below](#grading-scale-strixgrading-variant-generator-pre-flight-check--assessment-pack))
+(Check Assessment, Export Pack: [below](#grading-scale-strixgrading-variant-generator-pre-flight-check--assessment-pack); Export to Moodle: [Moodle](#moodle))
 and **Graph Paper** (also in Insert › Pages). Inline Expression is not on the ribbon
 (`exercise.insertExpr` stays for scripts and `{{expr}}` templates).
 
@@ -691,6 +691,7 @@ moving it or hiding it touches only the summary. Word sees an ordinary table (`c
 | `exercise.grading` | the grading scale table and its settings (below) |
 | `exercise.check` | the pre-flight check of the assessment (below) |
 | `file.exportPack` | export the assessment pack (below) |
+| `exercise.exportMoodle` | export the questions as Moodle XML ([below](#moodle)) |
 | `view.gradingPane` | show or hide the Grading Scale Properties pane |
 | `view.checkPane` | show or hide the pre-flight check pane (Teaching › Assessment › Check Assessment) |
 | `view.questionsPane` | show or hide the Question Settings pane (`{"value"?: bool}`): the questions of the exercise at the cursor, each with its settings on its row |
@@ -715,6 +716,43 @@ moving it or hiding it touches only the summary. Word sees an ordinary table (`c
 - **Assessment pre-flight check** (`Teaching › Assessment › Check Assessment`, which shows or hides the check pane, `view.checkPane`; `exercise.check`): pure diagnostic command inspecting all variants `A..Z`, choice keys and option collisions, expected result mismatches, linked subdocuments, unused initial data, missing solutions, score totals, laid-out answer heights, durations, and variant page counts, with click-to-jump positions.
 - **Assessment Pack batch export** (`Teaching › Assessment › Export Pack`, `file.exportPack`): exports in one step (folder or `.zip` on desktop, `.zip` download on `strix-web`) the Student PDF per variant (`Show = false`), the DSA Student PDF per variant (`design.dsa` active), and the Teacher Key PDF (`Show = true`, worked solutions, grading scale, and final **Multi-Variant Synoptic Table**).
 
+## Moodle
+
+**Export to Moodle** (`Teaching › Assessment › Export to Moodle`, `exercise.exportMoodle`) writes
+the document's questions as a Moodle XML file, the format Moodle's question bank imports
+(Question bank › Import › Moodle XML format). The file is written from the format's public
+documentation on docs.moodle.org, never from Moodle's code (`crates/engine/src/cmd/exercise/lms_moodle.rs`).
+
+- Each exercise is a category, `$course$/Strix/<document title>/<exercise>` (the document's Title
+  property, else its file name; the exercise's number and title). A `/` in a name is written `//`,
+  as Moodle reads it.
+- Each question is written once per variant (Fila A, Fila B…), named after the exercise, the
+  question and the variant (`Esercizio 1 a) — Fila A`), from a students' copy of that variant:
+  the data and inline values are the variant's, solutions and results stay out.
+- The question's text is simple HTML: the exercise's statement and data, then the question, in
+  paragraphs, with bold, italic, superscripts and subscripts; equations are their linear text.
+- The points become `<defaultgrade>` (1 when the question has none).
+
+| Strix question | Moodle question |
+|---|---|
+| multiple choice | `multichoice`: the correct option `fraction="100"`; with several correct options each gets its share (`50`, `33.33333`…) and each wrong one takes back as much (ticking all scores nothing); a teacher's note on an option is its feedback; shuffled when the question shuffles its options |
+| true/false | `truefalse` |
+| calculation | `numerical`: the variant's expected value ([Expected values](#expected-values)), else the result the calculations give; its tolerance made absolute in the answer's unit (`1%` of 15 cm² is `0.15`; `1 mm` on an answer in cm is `0.1`), since Moodle's tolerance is absolute; the unit as the answer's unit, not graded |
+| open answer, worked example | `essay` (an editor to write in) |
+| drawing | `essay` with a file to attach |
+| matching | `matching`, its pairs as subquestions (at least two) |
+| text to complete, ordering | left out for now |
+
+Programmatic calls never open a window: `{"path": "out.xml"}` writes the file, `{"returnBytes":
+true}` gives its text in `xml` (the default on the web without a path, where the app downloads
+the file). The result lists the categories, the number of questions and every question left out
+with why (`skipped`: exercise, question, variant, type, reason: a text to complete or an ordering,
+a multiple choice without a correct option, a calculation without an expected value or result…).
+
+```sh
+strix-cli run --file verifica.xmath --cmd 'exercise.exportMoodle={"path":"verifica.xml"}'
+```
+
 ## Templates
 
 File › New offers **Sample test** right after Blank document (`file.new {"template": "test"}`):
@@ -734,6 +772,7 @@ same commands the ribbon runs (`crates/engine/src/sample_calc.rs`), as the sampl
 
 ## Revision history
 
+- 2026-12-21: Moodle XML export (`exercise.exportMoodle`, Teaching › Assessment › Export to Moodle): a category per exercise, a question per variant and question (multichoice, truefalse, numerical with absolute tolerance and unit, essay, matching), the questions left out listed.
 - 2026-12-01: summary by variant (`exercise.variantSummary`, `strix:variantSummary`): a table after the last exercise with a row per result and a column per variant, worked out in memory without changing the active variants, rebuilt with the results summary, hidden in the students' copy, kept in .docx.
 - 2026-12-01: calculation questions can keep expected values with units and tolerances, shared or per variant. The results table shows the active variant’s check and the assessment check reports mismatches across all variants.
 - 2026-12-01: results table per exercise (`exercise.resultsTable`, `strix:resultsTable`): a row per result of each question (question, symbol, value, unit), rebuilt with the results summary, hidden with the solution, kept in .docx.
