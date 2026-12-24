@@ -5,7 +5,8 @@ use crate::format::{format_number, is_quantity, render, render_nodes};
 use crate::lexer::{Tok, Token, lex, scripted_at, scripted_names};
 use crate::parser::{BinOp, Expr, Func, parse, parse_scope};
 use crate::quantity::{Dim, Quantity, finite};
-use crate::solve::{AbsPlan, QuadraticPlan, SymbolicKind, free_names, inline_calls, isolate, isolate_steps, numeric, solve_symbolic};
+use crate::solve::{AbsPlan, QuadraticPlan, SymbolicKind, free_names, isolate, isolate_steps, numeric, solve_symbolic};
+use crate::system::{MAX_OPENED, open};
 use crate::units::{TEMPERATURE_DIM, affine, auto_unit, constant, dim_name, unit};
 use crate::{CalcError, MAX_INPUT_CHARS};
 
@@ -1347,8 +1348,11 @@ impl Worksheet {
     /// `V_A·6 m − F_1·(6 m − 1 m)`), so the reader sees which law gives the value, then its
     /// values substituted.
     fn working(&self, f: &Expr, skip: Option<&str>, value: &Value) -> Vec<String> {
-        let opened = inline_calls(f, &self.scope, 0);
+        let mut budget = MAX_OPENED;
+        // A call too big to open (`f(f(f(…)))` of a long body) is worked as written.
+        let opened = open(f, &self.scope, 0, &mut budget).unwrap_or_else(|_| f.clone());
         if &opened != f
+            && !call_in_sum(f)
             && !has_call(&opened)
             && !is_quantity(&opened)
             && eval(&opened, &self.scope, Names::Worksheet).is_ok_and(|v| agree(value, &v, &self.opts).is_ok())
@@ -2325,8 +2329,13 @@ impl Worksheet {
         }
         // The unknown inside a user function's call (`0 kN = T(x_1)`): the call opened into the
         // function's body, solved the same way, that equation shown as the first step.
-        let (open_l, open_r) = (inline_calls(lhs, &self.scope, 0), inline_calls(rhs, &self.scope, 0));
-        if (&open_l, &open_r) != (lhs, rhs) && !has_call(&open_l) && !has_call(&open_r) {
+        // Within one node budget: an equation too big to open is solved as written.
+        let mut budget = MAX_OPENED;
+        let (open_l, open_r) = match (open(lhs, &self.scope, 0, &mut budget), open(rhs, &self.scope, 0, &mut budget)) {
+            (Ok(l), Ok(r)) => (l, r),
+            _ => (lhs.clone(), rhs.clone()),
+        };
+        if (&open_l, &open_r) != (lhs, rhs) && !call_in_sum(lhs) && !call_in_sum(rhs) && !has_call(&open_l) && !has_call(&open_r) {
             match self.solve_for(&open_l, &open_r, x, extra) {
                 (Ok(v), solution) if !matches!(solution, Solution::Numeric) => {
                     return (Ok(v), Solution::Opened(Box::new(solution), (open_l, open_r)));
@@ -3079,14 +3088,27 @@ fn starts_with_number(tokens: &[Token]) -> bool {
     matches!(tokens.get(skip).map(|t| &t.tok), Some(Tok::Num(_) | Tok::LBracket)) || tokens.get(skip..).is_some_and(|ts| stale_matrix(ts) > 0)
 }
 
-/// True when `expr` calls a user function (one [`inline_calls`] could not open).
+/// True when `expr` calls a user function (one [`open`] could not open), inside a sum too.
 fn has_call(expr: &Expr) -> bool {
     match expr {
         Expr::Apply(..) => true,
         Expr::Neg(a) => has_call(a),
         Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => has_call(a) || has_call(b),
         Expr::Call(_, args) | Expr::Vector(args) => args.iter().any(has_call),
+        Expr::Nary(n) => [&n.from, &n.to].into_iter().flatten().any(|b| has_call(b)) || has_call(&n.body),
         _ => false,
+    }
+}
+
+/// True when a sum, product or integral of `expr` calls a user function. Such a call is not
+/// shown opened: the working keeps its terms as written (and does not pay to evaluate them twice).
+fn call_in_sum(expr: &Expr) -> bool {
+    match expr {
+        Expr::Nary(_) => has_call(expr),
+        Expr::Neg(a) => call_in_sum(a),
+        Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => call_in_sum(a) || call_in_sum(b),
+        Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().any(call_in_sum),
+        Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => false,
     }
 }
 
