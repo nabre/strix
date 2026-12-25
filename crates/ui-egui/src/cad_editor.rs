@@ -1090,26 +1090,10 @@ pub fn command(app: &mut WordApp, id: &str, p: &serde_json::Value) -> Result<ser
             // "auto"?: true, "scale"?: n | "1:75" | "2:1"}.
             let Some(mut d) = app.cad.as_ref().map(|e| e.drawing.clone()) else { return Ok(json!({})) };
             let here = app.cad.as_ref().and_then(|e| e.space).unwrap_or_else(|| wordcraft_engine::cmd::cad::page_space(&app.session));
-            let page = || (here.width, here.height);
-            match p.get("max") {
-                None => {}
-                Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => d.set_max_size(None, None),
-                Some(serde_json::Value::Bool(true)) => d.set_max_size(Some(page()), None),
-                Some(m @ serde_json::Value::Object(_)) => {
-                    let num = |k: &str| m.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-                    d.set_max_size(Some((num("width"), num("height"))), None);
-                }
-                Some(_) => return Err("max: true, false or {\"width\", \"height\"} in mm".into()),
-            }
-            if p.get("auto").and_then(serde_json::Value::as_bool) == Some(true) {
-                if d.fit.is_none() {
-                    d.set_max_size(Some(page()), None);
-                }
-                d.fit_scale(None)?;
-            }
-            if let Some(n) = p.get("scale") {
-                d.set_fixed_scale(wordcraft_engine::cmd::cad::scale_param(n)?, None)?;
-            }
+            let resolved = d.clone();
+            wordcraft_engine::cmd::cad::apply_scale(&mut d, &resolved, p, here)?;
+            // The scale it is drawn at now (the command reports it fitted, too).
+            d.apply_fit(None);
             commit(app, &d);
             return Ok(json!({"scale": d.scale, "fit": d.fit}));
         }
@@ -6062,6 +6046,28 @@ mod tests {
         assert!(app.run("ui.cadArrayMode", json!({"pitch": -1})).is_err());
         app.run("ui.cadClose", json!({})).unwrap();
         assert_eq!((app.cad_settings.array_spacing, app.cad_settings.array_pitch), (strix_cad::Spacing::Fit, 12.5));
+    }
+
+    /// The editor and `cad.scale` share one logic: the same requests give the same scale and
+    /// fit (the `fixed` flag too).
+    #[test]
+    fn the_editor_and_cad_scale_agree() {
+        let mut app = app_with_drawing();
+        let mut doc = app_with_drawing();
+        app.run("ui.cadEdit", json!({})).unwrap();
+        for req in [
+            json!({"max": true}),
+            json!({"scale": 50}),
+            json!({"max": {"width": 400, "height": 300}}),
+            json!({"auto": true}),
+            json!({"max": {"width": 150}}),
+        ] {
+            let a = app.run("ui.cadScale", req.clone()).unwrap();
+            let b = doc.session.run("cad.scale", &req).unwrap();
+            let d = &app.cad.as_ref().unwrap().drawing;
+            assert_eq!(b["scale"], json!(d.scale), "{req}: {a} / {b}");
+            assert_eq!(b["fit"], d.fit.map(|f| json!({"width": f.width, "height": f.height, "fixed": f.fixed})).unwrap_or(json!(null)), "{req}");
+        }
     }
 
     /// CAD Output › Scale: a maximum size from the page, the scale fitted to it, a scale picked

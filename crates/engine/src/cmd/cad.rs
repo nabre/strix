@@ -312,25 +312,26 @@ fn padding(s: &mut Session, v: &Value) -> CmdResult {
     Ok(serde_json::to_value(d.padding).unwrap_or(Value::Null))
 }
 
-pub(crate) fn scale(s: &mut Session, v: &Value) -> CmdResult {
-    let (pos, mut d) = drawing_to_change(s)?;
-    // The drawing with its sizes worked out by the calculations: what fits is judged on it.
-    let resolved = edited(s).map_or_else(|| d.clone(), |(_, r, ..)| r);
+/// The scale and maximum size of a drawing, as `cad.scale` sets them (`fit`, `max`, `auto`,
+/// `scale`; see the command): shared by the command, on the document's drawing, and the editor's
+/// `ui.cadScale`, on its draft. `resolved` is the drawing with its sizes worked out by the
+/// calculations (what fits is judged on it); `space` is where the drawing sits (or the page).
+pub fn apply_scale(d: &mut strix_cad::Drawing, resolved: &strix_cad::Drawing, v: &Value, space: strix_cad::Fit) -> Result<(), String> {
     let probe = |fit: Option<strix_cad::Fit>| {
         let mut r = resolved.clone();
         r.fit = fit;
         r
     };
-    let space = |o: &Value| -> Result<strix_cad::Fit, CmdError> {
-        let num = |k: &str| o.get(k).map(|x| x.as_f64().ok_or_else(|| CmdError::Params(format!("{k}: mm")))).transpose();
+    let size = |o: &Value| -> Result<strix_cad::Fit, String> {
+        let num = |k: &str| o.get(k).map(|x| x.as_f64().ok_or_else(|| format!("{k}: mm"))).transpose();
         Ok(strix_cad::Fit { width: num("width")?.unwrap_or(0.0), height: num("height")?.unwrap_or(0.0), fixed: false })
     };
     match v.get("fit") {
         None | Some(Value::Null) => {}
-        Some(Value::Bool(true)) => d.fit = Some(space_or_page(s)),
+        Some(Value::Bool(true)) => d.fit = Some(space),
         Some(Value::Bool(false)) => d.fit = None,
-        Some(o @ Value::Object(_)) => d.fit = Some(space(o)?),
-        Some(_) => return Err(CmdError::Params("fit: true, false or {\"width\", \"height\"} in mm".into())),
+        Some(o @ Value::Object(_)) => d.fit = Some(size(o)?),
+        Some(_) => return Err("fit: true, false or {\"width\", \"height\"} in mm".into()),
     }
     // The maximum size alone: how the scale is chosen stays (a scale picked by hand that no
     // longer fits gives way to the fitted one).
@@ -340,29 +341,35 @@ pub(crate) fn scale(s: &mut Session, v: &Value) -> CmdResult {
         Some(m) => {
             let fixed = d.fit.is_some_and(|f| f.fixed);
             let mut f = match m {
-                Value::Bool(true) => space_or_page(s),
-                Value::Object(_) => space(m)?,
-                _ => return Err(CmdError::Params("max: true (the page), false or {\"width\", \"height\"} in mm".into())),
+                Value::Bool(true) => space,
+                Value::Object(_) => size(m)?,
+                _ => return Err("max: true (the page), false or {\"width\", \"height\"} in mm".into()),
             };
             f.fixed = fixed && probe(Some(f)).fits_at(d.scale, None);
             d.fit = Some(f.sanitized());
         }
     }
     if v.get("auto").and_then(Value::as_bool) == Some(true) {
-        let f = match d.fit {
-            Some(f) => f,
-            None => space_or_page(s),
-        };
+        let f = d.fit.unwrap_or(space);
         d.fit = Some(strix_cad::Fit { fixed: false, ..f });
     }
     if let Some(n) = v.get("scale") {
-        let n = scale_param(n).map_err(CmdError::Params)?;
+        let n = scale_param(n)?;
         let mut p = probe(d.fit);
-        p.set_fixed_scale(n, None).map_err(CmdError::Params)?;
+        p.set_fixed_scale(n, None)?;
         d.fit = p.fit;
         d.scale = n;
     }
     d.sanitize();
+    Ok(())
+}
+
+pub(crate) fn scale(s: &mut Session, v: &Value) -> CmdResult {
+    let (pos, mut d) = drawing_to_change(s)?;
+    // The drawing with its sizes worked out by the calculations: what fits is judged on it.
+    let resolved = edited(s).map_or_else(|| d.clone(), |(_, r, ..)| r);
+    let space = space_or_page(s);
+    apply_scale(&mut d, &resolved, v, space).map_err(CmdError::Params)?;
     store(s, &pos, &d)?;
     // The scale the drawing is drawn at now (fitted where it sits, with the calculations), and
     // the standard scales it can be drawn at.
