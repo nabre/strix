@@ -78,6 +78,8 @@ pub(crate) fn shown_expr(formula: &str) -> &str {
     split_target_unit(formula).0
 }
 
+/// A new inline expression control (`strix:expr`) for `formula`: content-locked, its formula
+/// stored on it, its value written in by the next recalculation.
 pub(crate) fn make_control(formula: &str) -> ContentControl {
     let mut ctl = ContentControl::new(ControlKind::RichText);
     ctl.tag = TAG_EXPR.into();
@@ -314,6 +316,8 @@ pub(crate) fn collect_exprs(blocks: &[Arc<Block>]) -> Vec<(usize, String)> {
     out
 }
 
+/// Collects the formulas of the expressions and templates in block `b` (in top-level block
+/// `top`), tables included, at most 16 deep and 2000 formulas.
 fn walk_collect(b: &Block, top: usize, depth: usize, out: &mut Vec<(usize, String)>) {
     if depth > 16 || out.len() >= 2_000 {
         return;
@@ -459,6 +463,8 @@ fn names_in(formula: &str) -> impl Iterator<Item = &str> {
     formula.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '^')).filter(|w| w.chars().next().is_some_and(char::is_alphabetic))
 }
 
+/// Writes the values of the expressions in `block` (top-level block `top`) from the sheets `ws`,
+/// tables included; counts the changes in `updates` and the evaluation errors in `errors`.
 fn apply_block(block: &mut Arc<Block>, top: usize, ws: Sheets<'_>, teacher: bool, depth: usize, updates: &mut usize, errors: &mut Vec<Value>) {
     if depth > 16 {
         return;
@@ -538,6 +544,8 @@ fn shown_parts(control: &ContentControl, formula: &str, value: String) -> (Strin
     }
 }
 
+/// The expressions of `p` whose shown text must change, by index: the prefix (`name = `) and
+/// the value to show; evaluation errors go to `errors`.
 fn plan_para_updates(p: &Paragraph, top: usize, ws: Sheets<'_>, teacher: bool, errors: &mut Vec<Value>) -> Vec<(usize, (String, String))> {
     let mut out = Vec::new();
     for (idx, (a, b)) in expr_spans(p).into_iter().enumerate() {
@@ -575,6 +583,8 @@ fn plan_para_updates(p: &Paragraph, top: usize, ws: Sheets<'_>, teacher: bool, e
     out
 }
 
+/// Replaces the content of expression span `(a, b)` of `p` with `prefix` (its symbol in italics)
+/// and `shown` (its unit in the Unit style); whether it did.
 fn write_shown_in_span(p: &mut Paragraph, (a, b): (usize, usize), prefix: &str, shown: &str) -> bool {
     let mut from = a + OBJ.len_utf8();
     let mut base = p.props_of_char(a).clone();

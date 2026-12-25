@@ -107,6 +107,8 @@ fn distinct(values: Vec<String>) -> Vec<String> {
     values.into_iter().filter(|v| seen.insert(v.clone())).collect()
 }
 
+/// The domain of datum `symbol` from `spec`: a list of values, or an object with `values` or a
+/// `min`/`max`/`step` range, and an optional `unit` and `description`.
 fn parse_one_domain(symbol: &str, spec: &Value) -> Result<DomainSpec, CmdError> {
     let sym = clip(symbol);
     if sym.is_empty() {
@@ -164,6 +166,8 @@ fn parse_one_domain(symbol: &str, spec: &Value) -> Result<DomainSpec, CmdError> 
     }
 }
 
+/// Each datum to vary with its candidate values: the exercise's `existing` data (their own
+/// values when `v` gives no domain) and the new data `v`'s `domains` add.
 fn build_item_domains(existing: &[DataItem], v: &Value) -> Result<Vec<(DataItem, Vec<String>)>, CmdError> {
     let mut parsed: Vec<DomainSpec> = Vec::new();
     match v.get("domains") {
@@ -275,6 +279,7 @@ fn check_extra_predicate(ws: &strix_calc::Worksheet, pred: &str) -> Result<(), S
     if ok { Ok(()) } else { Err(format!("constraint failed: {pred}")) }
 }
 
+/// Whether quantity `q` (shown as `shown`) has at most `max_d` decimals in its shown unit.
 fn check_max_decimals(ws: &strix_calc::Worksheet, q: strix_calc::Quantity, shown: &str, max_d: u8) -> bool {
     if !q.value.is_finite() {
         return false;
@@ -299,6 +304,8 @@ fn extract_trailing_unit(shown: &str) -> Option<&str> {
     (!u.is_empty()).then_some(u)
 }
 
+/// An error when two options of a multiple-choice question of exercise `ex` evaluate to the same
+/// text with the sheet `ws`.
 fn check_choice_collisions(s: &Session, layout: &super::Layout, ex: usize, ws: &strix_calc::Worksheet) -> Result<(), String> {
     for (q_idx, it) in super::items::items(s, layout, ex).into_iter().enumerate() {
         if it.settings.mode != super::items::Mode::Choice {
@@ -335,6 +342,8 @@ fn final_signature(eval: &crate::cmd::calc::VariantEval) -> String {
     }
 }
 
+/// Checks one candidate variant (`stmts`) of exercise `ex` against the constraints `c`; its
+/// final results' signature, or why it is rejected.
 fn validate_candidate(
     s: &Session,
     layout: &super::Layout,
@@ -384,6 +393,8 @@ fn validate_candidate(
     Ok(sig)
 }
 
+/// The order the candidates are tried in, as one value index per datum (`lengths` values each):
+/// every combination shuffled by `seed` when few enough, else distinct random draws.
 fn candidate_order(lengths: &[usize], seed: u64) -> Vec<Vec<usize>> {
     let total = lengths.iter().try_fold(1usize, |acc, &n| acc.checked_mul(n.max(1)));
     let mut rng = seed ^ 0x517c_c1b7_2722_0a95;
