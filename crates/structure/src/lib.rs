@@ -17,6 +17,7 @@
 mod chain;
 mod cut;
 mod diagram;
+pub mod edit;
 mod linalg;
 mod model;
 mod names;

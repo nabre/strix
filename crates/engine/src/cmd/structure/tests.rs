@@ -1385,3 +1385,128 @@ fn rename_in_order_names_the_members_and_nodes_left_to_right() {
     assert!(st.names_in_order());
     assert_eq!(r["status"], "hyperstatic", "{r}");
 }
+
+/// The structure selected, as written.
+fn written(s: &mut Session) -> strix_structure::Structure {
+    let r = s.run("structure.get", &json!({})).unwrap();
+    serde_json::from_value(r["structure"].clone()).unwrap()
+}
+
+#[test]
+fn split_member_adds_a_node_in_one_undoable_step() {
+    let mut s = Session::new(Document::new());
+    s.run("structure.insert", &json!({"template": "beam"})).unwrap();
+    let before = written(&mut s);
+    let r = s.run("structure.splitMember", &json!({"member": "1", "at": 2})).unwrap();
+    assert_eq!(r["node"], "C", "{r}");
+    let st = written(&mut s);
+    let c = st.node("C").unwrap();
+    assert_eq!((c.x.value, c.y.value), (2.0, 0.0));
+    assert_eq!((st.member("1").unwrap().b.as_str(), st.member("2").unwrap().a.as_str()), ("C", "C"));
+    // The uniform load in two pieces, one on each part.
+    assert_eq!(st.loads.len(), 2);
+    // The middle by default.
+    s.run("structure.splitMember", &json!({"member": "2"})).unwrap();
+    assert_eq!(written(&mut s).node("D").map(|d| d.x.value), Some(4.0));
+    s.run("edit.undo", &json!({})).unwrap();
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(written(&mut s), before);
+    for bad in [json!({"member": "1", "at": 0}), json!({"member": "1", "at": 6}), json!({"member": "9"}), json!({"member": "1", "at": "x"})] {
+        assert!(s.run("structure.splitMember", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(written(&mut s), before);
+}
+
+#[test]
+fn join_nodes_moves_what_used_the_node_in_one_undoable_step() {
+    let mut s = Session::new(Document::new());
+    s.run("structure.insert", &json!({"template": "frame"})).unwrap();
+    let before = written(&mut s);
+    // B onto C: the beam B–C goes with its load, the column A–B now ends at C.
+    s.run("structure.joinNodes", &json!({"node": "B", "onto": "C"})).unwrap();
+    let st = written(&mut s);
+    assert!(st.node("B").is_none());
+    assert_eq!(st.members.len(), 2);
+    assert_eq!(st.member("1").map(|m| m.b.as_str()), Some("C"));
+    assert!(st.member("2").is_none());
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(written(&mut s), before);
+    for bad in [json!({"node": "B", "onto": "B"}), json!({"node": "Z", "onto": "B"}), json!({"node": "B"})] {
+        assert!(s.run("structure.joinNodes", &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn join_members_undoes_a_split_in_one_undoable_step() {
+    let mut s = Session::new(Document::new());
+    s.run("structure.insert", &json!({"template": "beam"})).unwrap();
+    s.run("structure.splitMember", &json!({"member": "1", "at": 2})).unwrap();
+    let split = written(&mut s);
+    let r = s.run("structure.joinMembers", &json!({"node": "C"})).unwrap();
+    assert_eq!(r["member"], "1", "{r}");
+    let st = written(&mut s);
+    assert!(st.node("C").is_none());
+    assert_eq!(st.members.len(), 1);
+    assert_eq!((st.members[0].a.as_str(), st.members[0].b.as_str()), ("A", "B"));
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(written(&mut s), split);
+    // By the two members' names too.
+    s.run("structure.joinMembers", &json!({"members": ["1", "2"]})).unwrap();
+    assert_eq!(written(&mut s).members.len(), 1);
+    // A corner is not joined, and says why.
+    let mut s = Session::new(Document::new());
+    s.run("structure.insert", &json!({"template": "frame"})).unwrap();
+    let e = s.run("structure.joinMembers", &json!({"node": "B"})).unwrap_err();
+    assert!(e.to_string().contains("not aligned"), "{e}");
+    for bad in [json!({}), json!({"node": "Z"}), json!({"members": ["1"]}), json!({"members": ["1", "3"]})] {
+        assert!(s.run("structure.joinMembers", &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn reverse_member_turns_it_round_in_one_undoable_step() {
+    let mut s = Session::new(Document::new());
+    s.run("structure.insert", &json!({"template": "beam"})).unwrap();
+    s.run("structure.load", &json!({"load": {"type": "force", "member": "1", "at": 2, "value": 10}})).unwrap();
+    let before = written(&mut s);
+    s.run("structure.reverseMember", &json!({"member": "1"})).unwrap();
+    let st = written(&mut s);
+    let m = st.member("1").unwrap();
+    assert_eq!((m.a.as_str(), m.b.as_str()), ("B", "A"));
+    assert!(matches!(&st.loads[1], strix_structure::Load::Force { at, .. } if close(at.value, 4.0)), "{:?}", st.loads[1]);
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(written(&mut s), before);
+    assert!(s.run("structure.reverseMember", &json!({"member": "9"})).is_err());
+    assert!(s.run("structure.reverseMember", &json!({})).is_err());
+}
+
+/// The edit commands take junk on a selected structure without panicking or changing it.
+#[test]
+fn structure_edits_take_hostile_params() {
+    let junk = [
+        json!(null),
+        json!({}),
+        json!({"member": 5, "at": "x", "node": [], "onto": {}}),
+        json!({"member": "1", "at": -1e308}),
+        json!({"member": "1", "at": 1e308}),
+        json!({"member": "", "node": "", "onto": ""}),
+        json!({"members": ["1", "1"]}),
+        json!({"members": [1, 2]}),
+        json!({"members": "1,2"}),
+        json!({"node": "A", "onto": "A"}),
+        json!({"node": "A"}),
+    ];
+    for template in ["beam", "frame", "truss"] {
+        for id in ["structure.splitMember", "structure.joinNodes", "structure.joinMembers", "structure.reverseMember"] {
+            for j in &junk {
+                let mut s = Session::new(Document::new());
+                s.run("structure.insert", &json!({"template": template})).unwrap();
+                let before = written(&mut s);
+                let r = s.run(id, j);
+                if r.is_err() {
+                    assert_eq!(written(&mut s), before, "{id} {j} changed the structure on an error");
+                }
+            }
+        }
+    }
+}
