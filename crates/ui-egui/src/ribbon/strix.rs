@@ -60,6 +60,7 @@ pub(super) fn teaching(app: &mut WordApp, ui: &mut Ui) {
         let check_on = app.session.view.check_pane;
         big_toggle(ui, app, "checkAssessment", "Check\nAssessment", "view.checkPane", check_on);
         big(ui, app, "exportPack", "Export\nPack", "file.exportPack", json!({}), false);
+        big(ui, app, "exportMoodle", "Export to\nMoodle", "exercise.exportMoodle", json!({}), false);
     });
     group(ui, "Graph Paper", None, app, |ui, app| {
         graph_paper_button(ui, app);
