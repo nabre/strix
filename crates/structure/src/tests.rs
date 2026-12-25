@@ -1082,3 +1082,69 @@ fn the_free_body_names_keep_clear_of_the_member_and_the_arrows() {
         }
     }
 }
+
+/// The largest structure the limits allow (`MAX_NODES`, `MAX_MEMBERS`): a 20 × 10 grid of nodes
+/// joined by its 190 horizontal members and 110 vertical ones, every member loaded. `worst`
+/// hinges every member at both ends and fixes every node, so each member brings its own two
+/// rotations and each support its constraints: the largest system the limits let through.
+/// Otherwise it is a rigid frame fixed along its bottom row.
+fn largest_structure(worst: bool) -> Structure {
+    let (cols, rows) = (20, 10);
+    let name = |c: usize, r: usize| format!("N{c}_{r}");
+    let nodes = (0..rows).flat_map(|r| (0..cols).map(move |c| (c, r))).map(|(c, r)| node(&name(c, r), c as f64, r as f64)).collect::<Vec<_>>();
+    let mut members = Vec::new();
+    for r in 0..rows {
+        for c in 0..cols - 1 {
+            members.push(member(&format!("H{c}_{r}"), &name(c, r), &name(c + 1, r)));
+        }
+    }
+    'vertical: for c in 0..cols {
+        for r in 0..rows - 1 {
+            if members.len() == 300 {
+                break 'vertical;
+            }
+            members.push(member(&format!("V{c}_{r}"), &name(c, r), &name(c, r + 1)));
+        }
+    }
+    if worst {
+        for m in &mut members {
+            m.hinge_a = true;
+            m.hinge_b = true;
+        }
+    }
+    let supports = if worst {
+        nodes.iter().map(|n| support(&n.id, SupportKind::Fixed, 0.0)).collect()
+    } else {
+        (0..cols).map(|c| support(&name(c, 0), SupportKind::Fixed, 0.0)).collect()
+    };
+    let loads = members.iter().map(|m| uniform(&m.id, 1.0)).collect();
+    assert_eq!((nodes.len(), members.len()), (crate::MAX_NODES, crate::MAX_MEMBERS));
+    Structure { nodes, members, supports, loads, ..Structure::default() }
+}
+
+/// The worst structure the node and member limits allow is refused with a readable message, at
+/// once and without a panic.
+#[test]
+fn largest_structure_is_refused() {
+    let st = largest_structure(true);
+    let t = std::time::Instant::now();
+    let a = analyse(&st);
+    let took = t.elapsed();
+    assert_eq!(a.status, Status::Invalid("the structure is too large to solve".to_string()));
+    assert!(a.reactions.is_empty() && a.members.is_empty());
+    assert!(took < std::time::Duration::from_millis(200), "refused in {took:?}");
+}
+
+/// A rigid frame at the node and member limits is still solved, in under 200 ms in release
+/// (`cargo test --release -p strix-structure large_frame -- --ignored`).
+#[test]
+#[ignore = "timing: run in release"]
+fn large_frame_solves_quickly() {
+    let st = largest_structure(false);
+    let t = std::time::Instant::now();
+    let a = analyse(&st);
+    let took = t.elapsed();
+    assert!(a.status.is_solved(), "{:?}", a.status);
+    assert_eq!(a.members.len(), crate::MAX_MEMBERS);
+    assert!(took < std::time::Duration::from_millis(200), "solved in {took:?}");
+}

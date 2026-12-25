@@ -12,6 +12,16 @@ use crate::model::{Load, LoadAxes, LoadPer, Structure, SupportKind};
 /// longest member): close enough to an inextensible member, still well conditioned.
 const RIGID: f64 = 1e6;
 
+/// The largest system solved: unknown displacements and rotations plus support constraints.
+/// The system is dense and solved by elimination (O(n³)), on every recalculation of the
+/// document, so a larger structure is refused rather than freezing the editor. Measured in
+/// release: a rigid frame at the node and member limits (200 nodes, 300 members fixed along one
+/// row: 660 unknowns) solves in 35–85 ms, a system of 836 in 15–40 ms; the worst case those
+/// limits let through (every member hinged at both ends, every node fixed: 1,800) took 0.6–1.6 s
+/// and is refused. A school structure (under 30 members) has under 150. Pinned by
+/// `tests::largest_structure_is_refused` and `tests::large_frame_solves_quickly`.
+const MAX_SYSTEM: usize = 800;
+
 /// How the structure is restrained.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
@@ -759,6 +769,9 @@ pub fn analyse_released(st: &Structure, released: &[(usize, usize)]) -> Analysis
     };
     place_loads(st, &mut md, &mut warnings);
     constrain(st, &mut md, &mut warnings, released);
+    if md.eqs.saturating_add(md.constraints.len()) > MAX_SYSTEM {
+        return Analysis::failed(Status::Invalid("the structure is too large to solve".to_string()), warnings);
+    }
     let status = classify(&md);
     let truss = md.elems.iter().all(|e| e.hinged && e.loads.is_empty());
     if !status.is_solved() {
