@@ -17,6 +17,7 @@ const CHOICE_IDX_EL: &str = "strix:choiceIdx";
 const MAX_RATIONALE_CHARS: usize = 500;
 const MAX_TOLERANCE_CHARS: usize = 64;
 
+/// A calculation's tolerance as stored: no control or object characters, short, `None` when empty.
 pub(super) fn sanitize_tolerance(raw: Option<&str>) -> Option<String> {
     let s = raw?.chars().filter(|&c| !c.is_control() && c != OBJ).take(MAX_TOLERANCE_CHARS).collect::<String>().trim().to_string();
     (!s.is_empty()).then_some(s)
@@ -26,11 +27,13 @@ fn clean_rationale(raw: &str) -> String {
     raw.chars().filter(|&c| !c.is_control() && c != OBJ).take(MAX_RATIONALE_CHARS).collect::<String>().trim().to_string()
 }
 
+/// The diagnostic rationale kept on option check box `ctl`, when it has one.
 pub(super) fn read_rationale(ctl: &ContentControl) -> Option<String> {
     let s = clean_rationale(&ctl_el::read(ctl, RATIONALE_EL)?);
     (!s.is_empty()).then_some(s)
 }
 
+/// Stores `rationale` on option check box `ctl` (cleaned); removes it when `None` or empty.
 pub(super) fn write_rationale(ctl: &mut ContentControl, rationale: Option<&str>) {
     match rationale.map(clean_rationale).filter(|s| !s.is_empty()) {
         Some(r) => ctl_el::write(ctl, RATIONALE_EL, &r),
@@ -38,10 +41,12 @@ pub(super) fn write_rationale(ctl: &mut ContentControl, rationale: Option<&str>)
     }
 }
 
+/// The original position (0-based) of option check box `ctl`, as the teacher wrote the options.
 pub(super) fn read_choice_idx(ctl: &ContentControl) -> Option<usize> {
     ctl_el::attr(ctl, CHOICE_IDX_EL, "val")?.parse::<usize>().ok()
 }
 
+/// Stores the original position `idx` (0-based) of option check box `ctl`.
 pub(super) fn write_choice_idx(ctl: &mut ContentControl, idx: usize) {
     ctl_el::write_attrs(ctl, CHOICE_IDX_EL, &[("val", idx.to_string())]);
 }
