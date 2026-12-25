@@ -61,11 +61,9 @@ impl Field {
     }
 }
 
+/// A value to the kernel's resolution: six decimals at most, no trailing zeros.
 fn number(v: f64) -> String {
-    let v = crate::kernel::canon(v);
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.to_string() }
+    strix_calc::trimmed(crate::kernel::canon(v), 6)
 }
 
 /// A typed number or expression; empty is an error.

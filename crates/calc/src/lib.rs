@@ -57,7 +57,7 @@ mod tests_system;
 
 pub use error::CalcError;
 pub use eval::{Matrix, Scope, Value, Vector};
-pub use format::format_number;
+pub use format::{expr_or_trimmed, format_number, trimmed};
 pub use quantity::{BASE_SYMBOLS, Dim, Quantity};
 pub use table::{CellNames, TableResult, is_blank, ordinals};
 pub use units::{auto_unit, compatible_units, constant, display_unit, unit};

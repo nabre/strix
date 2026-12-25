@@ -930,9 +930,7 @@ fn working_and_reactions(structure: serde_json::Value) -> (String, Vec<Value>) {
 /// A value as calc shows it in the working: three decimals at most.
 fn shown(v: f64) -> String {
     // Halves away from zero, as calc rounds (16.5625 is 16.563, not the float below it).
-    let t = format!("{:.3}", v + v.signum() * 1e-9);
-    let t = t.trim_end_matches('0').trim_end_matches('.');
-    if t == "-0" { "0".to_string() } else { t.to_string() }
+    strix_calc::trimmed(v + v.signum() * 1e-9, 3)
 }
 
 /// A hyperstatic structure's redundants by the force method: the released structure's laws

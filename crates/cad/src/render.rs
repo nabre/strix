@@ -801,10 +801,7 @@ pub fn standard_scales() -> Vec<f64> {
 
 /// A scale as drawings write it: `1:50`, or `2:1` for an enlargement.
 pub fn scale_text(n: f64) -> String {
-    let num = |v: f64| {
-        let s = format!("{:.3}", v);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    };
+    let num = |v: f64| strix_calc::trimmed(v, 3);
     if n >= 1.0 || n <= 0.0 || !n.is_finite() { format!("1:{}", num(n)) } else { format!("{}:1", num(1.0 / n)) }
 }
 

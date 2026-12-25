@@ -67,9 +67,7 @@ fn number(s: &str) -> Option<f64> {
 
 /// A factor as it is shown: up to four decimals, no trailing zeros.
 fn shown(v: f64) -> String {
-    let s = format!("{:.4}", v);
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-0" { "0".into() } else { s.to_string() }
+    strix_calc::trimmed(v, 4)
 }
 
 /// A new block's name: `Block 1`, `Block 2`… one the drawing has not.

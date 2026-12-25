@@ -2082,9 +2082,9 @@ fn round(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
+/// A number as the pane shows it: up to three decimals, no trailing zeros.
 fn short(v: f64) -> String {
-    let r = (v * 1000.0).round() / 1000.0;
-    if r == 0.0 { "0".to_string() } else { format!("{r}") }
+    strix_calc::trimmed(v, 3)
 }
 
 fn grid_lines(p: &egui::Painter, v: View, grid: f64) {
@@ -2441,10 +2441,7 @@ fn typed_point(app: &mut WordApp, ui: &mut Ui, src: &Structure, st: &Structure, 
 
 /// A number's text as shown in a box: its expression, or its value.
 fn num_text(n: &Num) -> String {
-    match &n.expr {
-        Some(e) => e.clone(),
-        None => short(n.value),
-    }
+    strix_calc::expr_or_trimmed(n.expr.as_deref(), n.value, 3)
 }
 
 /// A typed number: a plain number (a decimal comma too) or an expression.

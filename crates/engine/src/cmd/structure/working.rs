@@ -486,13 +486,7 @@ fn num(v: f64, comma: bool) -> String {
     }
     let mag = v.abs().log10().floor() as i32;
     let decimals = (5 - mag).clamp(0, 9) as usize;
-    let mut t = format!("{v:.decimals$}");
-    if t.contains('.') {
-        t = t.trim_end_matches('0').trim_end_matches('.').to_string();
-    }
-    if t == "-0" {
-        t = "0".to_string();
-    }
+    let t = strix_calc::trimmed(v, decimals);
     if comma { t.replace('.', ",") } else { t }
 }
 
@@ -542,10 +536,7 @@ fn precise(v: f64, comma: bool) -> String {
     }
     let mag = v.abs().log10().floor() as i32;
     let decimals = (7 - mag).clamp(0, 12) as usize;
-    let mut t = format!("{v:.decimals$}");
-    if t.contains('.') {
-        t = t.trim_end_matches('0').trim_end_matches('.').to_string();
-    }
+    let t = strix_calc::trimmed(v, decimals);
     if comma { t.replace('.', ",") } else { t }
 }
 
