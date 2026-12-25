@@ -2669,3 +2669,12 @@ fn a_results_unit_is_read_and_written() {
     assert_eq!(ws.with_result_unit(v, Some("m·5 m")), None);
     assert_eq!(ws.with_result_unit(v, Some("(")), None);
 }
+
+/// A call that stays inside a `∑` after the outer call is opened (the sum is not opened) is a
+/// call still: the half-opened law is not shown as a step (`f(1) = 1 + ∑▒g(i) = …`).
+#[test]
+fn a_call_left_inside_a_sum_is_not_shown_half_opened() {
+    let opts = Options { steps: true, ..Options::default() };
+    let r = evaluate(&["g(x) := 2·x", "f(n) := n + ∑_(i=1)^3▒g(i)", "f(1) ="], &opts);
+    assert_eq!(r.last().and_then(|r| r.display.clone()).as_deref(), Some("f(1) = 13"));
+}

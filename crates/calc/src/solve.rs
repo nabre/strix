@@ -55,13 +55,7 @@ pub(crate) fn free_names_where(expr: &Expr, defined: &dyn Fn(&str) -> bool, out:
                     out.push(n.to_string());
                 }
             }
-            Expr::Neg(e) => walk(e, defined, bound, out),
-            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                walk(a, defined, bound, out);
-                walk(b, defined, bound, out);
-            }
             Expr::Call(f, args) if f.is_rounding() => args.iter().take(2).for_each(|a| walk(a, defined, bound, out)),
-            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| walk(a, defined, bound, out)),
             Expr::Nary(n) => {
                 for e in [&n.from, &n.to].into_iter().flatten() {
                     walk(e, defined, bound, out);
@@ -78,6 +72,7 @@ pub(crate) fn free_names_where(expr: &Expr, defined: &dyn Fn(&str) -> bool, out:
                     walk(&n.body, defined, bound, out);
                 }
             }
+            _ => expr.children().for_each(|c| walk(c, defined, bound, out)),
         }
     }
     walk(expr, defined, &mut Vec::new(), out);
@@ -89,19 +84,9 @@ pub(crate) fn count(expr: &Expr, x: &str) -> usize {
     let mut stack = vec![expr];
     while let Some(e) = stack.pop() {
         match e {
-            Expr::Num(_) | Expr::Unit(_) => {}
             Expr::Name(name) => n += usize::from(name == x),
-            Expr::Neg(a) => stack.push(a),
-            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                stack.push(a);
-                stack.push(b);
-            }
             Expr::Call(f, args) if f.is_rounding() => stack.extend(args.iter().take(2)),
-            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
-            Expr::Nary(nary) => {
-                stack.extend([&nary.from, &nary.to].into_iter().flatten().map(|b| &**b));
-                stack.push(&nary.body);
-            }
+            _ => stack.extend(e.children()),
         }
     }
     n
