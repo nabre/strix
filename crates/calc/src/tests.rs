@@ -1317,6 +1317,25 @@ fn hostile_user_functions_return_errors() {
     assert!(matches!(last_error(&["a(x) = x", &f1, &f2, &f3, &f4, "e(1) ="]), CalcError::TooMuchWork));
 }
 
+/// A call nested in its own argument (`f(f(…f(1)…))` of a body that reads its parameter four
+/// times) grows as 4ᴺ nodes when opened: opening stops at a node budget, so the line ends fast
+/// with a result or an error instead of exhausting memory (an abort the session cannot catch).
+#[test]
+fn nested_user_function_calls_stay_bounded() {
+    let calls = |inner: &str| format!("{}{inner}{}", "f(".repeat(14), ")".repeat(14));
+    let value = format!("y := {} =", calls("1"));
+    let solve = format!("{} = 5", calls("x"));
+    for steps in [false, true] {
+        let opts = Options { steps, ..Options::default() };
+        for line in [value.as_str(), solve.as_str()] {
+            let start = std::time::Instant::now();
+            let results = evaluate(&["f(x) := x·x·x·x", line], &opts);
+            assert_eq!(results.len(), 2, "{line}");
+            assert!(start.elapsed() < std::time::Duration::from_secs(1), "{line} (steps {steps}) took {:?}", start.elapsed());
+        }
+    }
+}
+
 /// User functions: wrong arity, non-finite values and bad definitions are errors.
 #[test]
 fn hostile_user_functions_arity_and_values() {
