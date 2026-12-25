@@ -42,6 +42,7 @@ pub enum Preset {
 }
 
 impl Preset {
+    /// The preset named `s` (`it-10`, `ch-6`, `de-6`…), `None` when unknown.
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s.trim() {
             "it-10" => Self::It10,
@@ -131,6 +132,7 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The configuration of grading scale `preset`: its grade range, pass grade and rounding.
     pub fn from_preset(preset: Preset) -> Self {
         match preset {
             Preset::It10 => Self {
@@ -196,6 +198,8 @@ impl Config {
         }
     }
 
+    /// Limits enforced: finite numbers in range, a non-empty grade range, a pass grade within it,
+    /// valid steps.
     pub fn sanitize(&mut self) {
         let fin = |v: f64, d: f64| if v.is_finite() { v } else { d };
         self.max_points = self.max_points.filter(|v| v.is_finite() && *v > 0.0).map(|v| v.clamp(0.5, MAX_POINTS_CAP));
@@ -211,6 +215,7 @@ impl Config {
         self.points_round = self.points_round.filter(|v| v.is_finite() && *v > 0.0).map(|v| v.clamp(DEFAULT_POINTS_ROUND, 1000.0));
     }
 
+    /// Whether `grade` passes, for a scale rising or falling from its minimum to its maximum.
     pub fn is_passing(&self, grade: f64) -> bool {
         if self.max_grade >= self.min_grade { grade + 1e-9 >= self.pass_grade } else { grade - 1e-9 <= self.pass_grade }
     }
@@ -343,6 +348,7 @@ fn write_config(ctl: &mut ContentControl, cfg: &Config) {
     let _ = ctl_el::write_json(ctl, EL, cfg);
 }
 
+/// The top-level blocks that are grading scale tables (`strix:grading`).
 pub(crate) fn tables(s: &Session) -> Vec<usize> {
     s.doc.body.iter().enumerate().filter(|(_, b)| matches!(&***b, Block::Table(t) if control_of(t).is_some())).map(|(i, _)| i).collect()
 }
@@ -470,6 +476,9 @@ struct HeadWords<'a> {
     rounded: &'a str,
 }
 
+/// The grading scale table for `cfg` out of `max_pts` points: one row per grade, its columns as
+/// wide as their texts in font `size`, at most `max_width`; `hidden` while every solution is
+/// hidden and the table shows only in the teacher's copy.
 fn build_table(cfg: &Config, max_pts: f64, w: &HeadWords<'_>, size: f32, max_width: f32, comma: bool, hidden: bool) -> Table {
     let entries = cfg.scale(max_pts);
     let size = if size.is_finite() { size.clamp(4.0, 72.0) } else { 11.0 };
@@ -589,6 +598,7 @@ fn shape(t: &Table) -> Vec<Vec<(String, Option<bool>)>> {
         .collect()
 }
 
+/// A hash of the grading tables' settings, so [`super::update`] runs when one changes.
 pub(super) fn fingerprint(s: &Session) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -603,6 +613,8 @@ pub(super) fn fingerprint(s: &Session) -> u64 {
     h.finish()
 }
 
+/// Rebuilds the grading table at top-level block `i` with `cfg`, keeping its controls and
+/// properties; whether it changed.
 fn put(s: &mut Session, i: usize, cfg: &Config) -> bool {
     let mut cfg = cfg.clone();
     cfg.sanitize();
@@ -730,6 +742,7 @@ pub(crate) fn insert_at_caret_or_end(s: &mut Session, cfg: &Config, at_end: bool
     Ok(i)
 }
 
+/// The grading scale of the document's language (its preset), for a new table.
 pub(crate) fn default_config_for_session(s: &Session) -> Config {
     Config::from_preset(Preset::for_lang(&super::words_lang(s)))
 }
@@ -780,6 +793,8 @@ pub(crate) fn command(s: &mut Session, v: &Value) -> CmdResult {
     Ok(state(s))
 }
 
+/// Applies a grading command's params `v` (preset, points, grades, pass mark, step, rounding,
+/// curve, visibility) to `cfg`.
 fn apply_params(cfg: &mut Config, v: &Value) -> Result<(), CmdError> {
     if let Some(pr) = p::str(v, "preset") {
         let parsed = Preset::parse(pr).ok_or_else(|| CmdError::Params(format!("unknown preset `{pr}`")))?;
