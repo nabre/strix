@@ -73,7 +73,7 @@ Typing, Enter, Backspace, Tab, lists, AutoCorrect and AutoFormat follow Word's o
 - Parallel agents: separate `CARGO_TARGET_DIR` per agent; edit only the crates you own; delete your target dir when done (disk).
 
 ## Roadmap
-Progress docs: `ROADMAP.md` is Strix's own (what Strix adds, next steps, progress log since the fork, revision history); the document editor's plan is WordCraft's ([roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md)), so `docs/roadmap.md` only points there and `docs/target-app-parity.md`, `docs/gaps.md` and `docs/*-parity.md` are the snapshot taken at the fork. When Strix work lands, add a progress-log entry and a revision-history row to `ROADMAP.md` and update the feature doc (`docs/calc.md`, `docs/exercise.md`, `docs/cad.md`, `docs/plot.md`, `docs/structures.md`…).
+Progress docs: `ROADMAP.md` is Strix's own (what Strix adds, next steps, progress log since the fork, revision history); the document editor's plan is WordCraft's ([roadmap](https://github.com/storytold/wordcraft/blob/main/ROADMAP.md)), so `docs/roadmap.md` only points there and `docs/target-app-parity.md`, `docs/gaps.md` and `docs/*-parity.md` are the snapshot taken at the fork. When Strix work lands, add a progress-log entry and a revision-history row to `ROADMAP.md` and update the feature doc (`docs/calc.md`, `docs/exercise.md`, `docs/cad.md`, `docs/plot.md`, `docs/structures.md`…). Entries older than the current month move to `docs/progress-log-<year>.md` (same format, newest first). A feature doc's Status line says the current state and **Last updated**, not the history (that is the progress log and git).
 
 ## Contributor credits (About window)
 
