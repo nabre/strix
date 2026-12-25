@@ -68,7 +68,7 @@ pub use blocks::{Block, BlockInfo, Insert, MAX_BLOCKS};
 pub use constraints::{Constraint, ConstraintKind, MAX_CONSTRAINTS, MAX_ITERATIONS, SolveReport, TOLERANCE};
 pub use dim_parts::DimParts;
 pub use edit::{Grip, SnapKind, Snaps, dim_offset, outline};
-pub use geom::{Pt, bulge_points};
+pub use geom::{Pt, bulge_points, seg_dist};
 pub use input::{InputError, Units, parse_length, parse_point, parse_point_in};
 pub use model::{
     Align, Dash, DimStyle, DimUnits, Drawing, Ends, Entity, Fit, Kind, Layer, LevelFill, MAX_PADDING, MAX_STYLES, Mark, NamedDimStyle, Num, Orient,

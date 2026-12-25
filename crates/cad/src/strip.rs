@@ -69,7 +69,7 @@ fn offset(pts: &[Pt], dist: f64, closed: bool) -> Vec<Pt> {
                         a.scale(dist)
                     } else {
                         let m = m.unit();
-                        let cos = m.x * a.x + m.y * a.y;
+                        let cos = m.dot(a);
                         let len = (dist / cos.max(1e-12)).clamp(-MITRE_LIMIT * dist.abs(), MITRE_LIMIT * dist.abs());
                         m.scale(len)
                     }

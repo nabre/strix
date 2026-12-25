@@ -284,7 +284,7 @@ impl Drawing {
                                 a.scale(dist)
                             } else {
                                 let m = m.unit();
-                                let cos = (m.x * a.x + m.y * a.y).max(0.25);
+                                let cos = m.dot(*a).max(0.25);
                                 m.scale(dist / cos)
                             }
                         }

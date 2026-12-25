@@ -12,11 +12,6 @@ use crate::{MAX_ENTITIES, MAX_VERTICES};
 /// Most items one array makes.
 pub const MAX_ARRAY: usize = 1000;
 
-/// A constructed point as saved (to the kernel's resolution).
-fn pt(p: Pt) -> P {
-    P::new(canon(p.x), canon(p.y))
-}
-
 /// One segment of a chain being joined: from `a` to `b` with DXF `bulge`.
 #[derive(Debug, Clone)]
 struct Link {
@@ -37,7 +32,7 @@ fn links(e: &Entity) -> Option<Vec<Link>> {
                 return None;
             }
             let at = |t: f64| Pt::new(cp.x + r * t.cos(), cp.y + r * t.sin());
-            Some(vec![Link { a: pt(at(s)), b: pt(at(s + sweep)), bulge: (sweep / 4.0).tan() }])
+            Some(vec![Link { a: P::from_pt(at(s)), b: P::from_pt(at(s + sweep)), bulge: (sweep / 4.0).tan() }])
         }
         Kind::Polyline { pts, bulges, closed: false } if pts.len() >= 2 => Some(
             pts.windows(2)
@@ -91,7 +86,7 @@ impl Drawing {
                     match Curve::from_bulge(a.pt(), b.pt(), bulge) {
                         Curve::Arc { c, r, start, sweep } => Some((
                             Kind::Arc {
-                                c: pt(c),
+                                c: P::from_pt(c),
                                 r: Num::new(canon(r)),
                                 start: Num::new(canon(deg(start))),
                                 end: Num::new(canon(deg(start + sweep))),
@@ -254,8 +249,8 @@ impl Drawing {
             let arc_inside = self.entities.get(i).is_some_and(|e| {
                 matches!(&e.kind, Kind::Arc { .. })
                     && crate::kernel::curves(e).iter().all(|c| match c {
-                        Curve::Arc { .. } => c.ends().iter().chain(&c.quadrants()).all(|q| inside(&pt(*q))),
-                        _ => c.center().is_some_and(|q| inside(&pt(q))),
+                        Curve::Arc { .. } => c.ends().iter().chain(&c.quadrants()).all(|q| inside(&P::from_pt(*q))),
+                        _ => c.center().is_some_and(|q| inside(&P::from_pt(q))),
                     })
             });
             let Some(e) = self.entities.get_mut(i) else { continue };

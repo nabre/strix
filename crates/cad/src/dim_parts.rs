@@ -47,7 +47,7 @@ impl Drawing {
                     return None;
                 }
                 let n = dir.left();
-                let level = |q: Pt| q.x * n.x + q.y * n.y;
+                let level = |q: Pt| q.dot(n);
                 // As the rendering places the line: past the farther point along the normal by
                 // the whole distance (the paper part in drawing units plus the scaled part).
                 let total = offset / k + offset_units;

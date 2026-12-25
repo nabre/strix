@@ -22,15 +22,6 @@ enum Span {
     Arc { c: Pt, r: f64, start: f64, sweep: f64 },
 }
 
-fn dot(a: Pt, b: Pt) -> f64 {
-    a.x * b.x + a.y * b.y
-}
-
-/// A constructed point as saved (to the kernel's resolution).
-fn pt(p: Pt) -> P {
-    P::new(canon(p.x), canon(p.y))
-}
-
 impl Span {
     /// The point at parameter `s` (0 at the start, 1 at the end; beyond them on the extension).
     fn at(&self, s: f64) -> Pt {
@@ -49,8 +40,8 @@ impl Span {
         match *self {
             Span::Seg { a, b } => {
                 let d = b.minus(a);
-                let l2 = dot(d, d);
-                if l2 == 0.0 { 0.0 } else { dot(p.minus(a), d) / l2 }
+                let l2 = d.dot(d);
+                if l2 == 0.0 { 0.0 } else { p.minus(a).dot(d) / l2 }
             }
             Span::Arc { c, start, sweep, .. } => {
                 if sweep == 0.0 {
@@ -351,7 +342,7 @@ impl Drawing {
         let (sp, span, at_end, s, q) = self.extend_plan(i, pick)?;
         let Some(obj) = self.entities.get_mut(i) else { return Err("There is no object there".into()) };
         match &mut obj.kind {
-            Kind::Line { a, b } => *(if at_end { b } else { a }) = pt(q),
+            Kind::Line { a, b } => *(if at_end { b } else { a }) = P::from_pt(q),
             Kind::Arc { c, start, end, .. } => {
                 let angle = Num::new(canon_deg(direction(q.minus(c.pt()))));
                 *(if at_end { end } else { start }) = angle;
@@ -363,14 +354,14 @@ impl Drawing {
                 }
                 if at_end {
                     if let Some(v) = pts.last_mut() {
-                        *v = pt(q);
+                        *v = P::from_pt(q);
                     }
                     if let Some(b) = bulges.get_mut(m - 1) {
                         *b = span.bulge(s);
                     }
                 } else {
                     if let Some(v) = pts.first_mut() {
-                        *v = pt(q);
+                        *v = P::from_pt(q);
                     }
                     if let Some(b) = bulges.first_mut() {
                         *b = span.bulge(1.0 - s);
@@ -408,7 +399,7 @@ impl Drawing {
             if norm_angle(e - s) > PI {
                 std::mem::swap(&mut s, &mut e);
             }
-            self.add_like(i, Kind::Arc { c: pt(centre), r: Num::new(r), start: Num::new(canon_deg(s)), end: Num::new(canon_deg(e)) })?;
+            self.add_like(i, Kind::Arc { c: P::from_pt(centre), r: Num::new(r), start: Num::new(canon_deg(s)), end: Num::new(canon_deg(e)) })?;
         }
         Ok(())
     }
@@ -426,7 +417,7 @@ impl Drawing {
         let (t1, t2) = (c.x.plus(c.u1.scale(d1)), c.x.plus(c.u2.scale(d2)));
         self.join_lines(i, c.keep1_a, t1, j, c.keep2_a, t2)?;
         if t1.minus(t2).len() > EPS {
-            self.add_like(i, Kind::Line { a: pt(t1), b: pt(t2) })?;
+            self.add_like(i, Kind::Line { a: P::from_pt(t1), b: P::from_pt(t2) })?;
         }
         Ok(())
     }
@@ -451,7 +442,7 @@ impl Drawing {
                 u = if a.minus(x).len() >= b.minus(x).len() { a.minus(x) } else { b.minus(x) };
             }
             let u = u.unit();
-            let (da, db) = (dot(a.minus(x), u), dot(b.minus(x), u));
+            let (da, db) = (a.minus(x).dot(u), b.minus(x).dot(u));
             let reach = da.max(db);
             if reach <= EPS || !u.is_finite() {
                 return Err("Pick each line on the part to keep".into());
@@ -479,7 +470,7 @@ impl Drawing {
         }
         for (k, keep_a, t) in [(i, keep1_a, t1), (j, keep2_a, t2)] {
             if let Some(Kind::Line { a, b }) = self.entities.get_mut(k).map(|e| &mut e.kind) {
-                *(if keep_a { b } else { a }) = pt(t);
+                *(if keep_a { b } else { a }) = P::from_pt(t);
             }
         }
         Ok(())
@@ -571,8 +562,8 @@ fn piece(e: &Entity, sp: &[Span], closed: bool, u0: f64, u1: f64) -> Option<Kind
     let made = match &e.kind {
         Kind::Line { a, b } => {
             let s = sp.first()?;
-            let na = if u0 <= EPS { a.clone() } else { pt(s.at(u0)) };
-            let nb = if u1 >= n - EPS { b.clone() } else { pt(s.at(u1)) };
+            let na = if u0 <= EPS { a.clone() } else { P::from_pt(s.at(u0)) };
+            let nb = if u1 >= n - EPS { b.clone() } else { P::from_pt(s.at(u1)) };
             Kind::Line { a: na, b: nb }
         }
         Kind::Arc { c, r, start, end } => {
@@ -609,7 +600,7 @@ fn piece(e: &Entity, sp: &[Span], closed: bool, u0: f64, u1: f64) -> Option<Kind
                 let span = sp.get((k as usize) % m)?;
                 let next = u1.min(k + 1.0);
                 let (s0, s1) = ((u - k).max(0.0), next - k);
-                out_pts.push(vertex(u).unwrap_or_else(|| pt(span.at(s0))));
+                out_pts.push(vertex(u).unwrap_or_else(|| P::from_pt(span.at(s0))));
                 out_bulges.push(span.bulge(s1 - s0));
                 u = next;
                 if u >= u1 - EPS {
@@ -618,7 +609,7 @@ fn piece(e: &Entity, sp: &[Span], closed: bool, u0: f64, u1: f64) -> Option<Kind
             }
             let last = sp.get(((u1 - EPS).floor().max(0.0) as usize) % m)?;
             let k_last = (u1 - EPS).floor().max(0.0);
-            out_pts.push(vertex(u1).unwrap_or_else(|| pt(last.at(u1 - k_last))));
+            out_pts.push(vertex(u1).unwrap_or_else(|| P::from_pt(last.at(u1 - k_last))));
             if out_pts.len() < 2 {
                 return None;
             }

@@ -1646,7 +1646,7 @@ impl View {
 
 /// A primitive's paper point (mm, y down) as a drawing point.
 fn paper_to_drawing(r: &Rendered, (x, y): (f64, f64)) -> Pt {
-    let k = if r.scale > 0.0 { r.scale } else { 1.0 };
+    let k = r.scale_or_one();
     Pt::new((x + r.origin.0) / k, (r.origin.1 - y) / k)
 }
 
@@ -2324,7 +2324,7 @@ fn docked_panes(ed: &mut CadEditor, ui: &mut Ui, t: &crate::theme::Tokens, (shee
 /// with the drawing (the picture the page shows).
 fn fit(ed: &mut CadEditor, rect: Rect) {
     let shown = ed.drawing.with_printed_underlay(ed.rendered.clone());
-    let k = if shown.scale > 0.0 { shown.scale } else { 1.0 };
+    let k = shown.scale_or_one();
     let (w, h) = (shown.size.0 / k, shown.size.1 / k);
     ed.center = paper_to_drawing(&shown, (shown.size.0 / 2.0, shown.size.1 / 2.0));
     ed.zoom = (f64::from(rect.width()) * 0.8 / w.max(1e-9)).min(f64::from(rect.height()) * 0.8 / h.max(1e-9)).clamp(1e-6, 1e9);
@@ -3319,7 +3319,7 @@ fn stroke_px(width_mm: f64, px_per_mm: f64) -> f32 {
 
 /// The primitives of rendering `rd` on the sheet (each point back in drawing coordinates).
 fn paint_prims(rd: &Rendered, zoom: f64, painter: &egui::Painter, view: View, unit: Color32) {
-    let k = if rd.scale > 0.0 { rd.scale } else { 1.0 };
+    let k = rd.scale_or_one();
     for prim in &rd.prims {
         match prim {
             Prim::Path { pts, color, width, fill, .. } => {
@@ -3445,10 +3445,6 @@ fn with(ed: &CadEditor, mut e: Entity) -> Option<Drawing> {
         d.reorder(&[d.entities.len().saturating_sub(1)], Order::Back);
     }
     Some(d)
-}
-
-fn pt(p: Pt) -> P {
-    P(Num::new(p.x), Num::new(p.y))
 }
 
 /// A drawing text laid out for the canvas: a parameter's symbol in italics, its subscript
@@ -3802,13 +3798,13 @@ fn placed_dim(ed: &CadEditor, orient: Orient, a: Pt, b: Pt, at: Pt) -> Kind {
         Orient::Vertical => Pt::new(0.0, if b.y >= a.y { 1.0 } else { -1.0 }),
     };
     let normal = dir.left();
-    let level = |q: Pt| q.x * normal.x + q.y * normal.y;
+    let level = |q: Pt| q.dot(normal);
     let (na, nb, nl) = (level(a), level(b), level(at));
     // Past the farther point along the normal, in drawing units.
     let offset_units = if nl >= na.max(nb) { nl - na.max(nb) } else { nl - na.min(nb) };
-    let k = if ed.rendered.scale > 0.0 { ed.rendered.scale } else { 1.0 };
+    let k = ed.rendered.scale_or_one();
     let (offset, offset_units) = if ed.drawing.current_dim().scaled { (0.0, offset_units) } else { (offset_units * k, 0.0) };
-    Kind::Dim { a: pt(a), b: pt(b), offset, offset_units, orient, text: None, below: None, mark: None, mark_end: None }
+    Kind::Dim { a: P::from_pt(a), b: P::from_pt(b), offset, offset_units, orient, text: None, below: None, mark: None, mark_end: None }
 }
 
 /// The angle at `c` between the rays to `a` and `b`, on the side its arc is placed in (through
@@ -3823,9 +3819,9 @@ fn placed_angle(ed: &CadEditor, c: Pt, mut a: Pt, mut b: Pt, at: Pt) -> Result<K
     if r <= kernel::RESOLUTION || ua.len() <= kernel::RESOLUTION || ub.len() <= kernel::RESOLUTION {
         return Err("An angle needs two sides and an arc away from the vertex");
     }
-    let k = if ed.rendered.scale > 0.0 { ed.rendered.scale } else { 1.0 };
+    let k = ed.rendered.scale_or_one();
     let (r, r_paper) = if ed.drawing.current_dim().scaled { (r, 0.0) } else { (0.0, (r * k).min(500.0)) };
-    Ok(Kind::Angle { c: pt(c), a: pt(a), b: pt(b), r, r_paper, text: None, mark: None, mark_end: None })
+    Ok(Kind::Angle { c: P::from_pt(c), a: P::from_pt(a), b: P::from_pt(b), r, r_paper, text: None, mark: None, mark_end: None })
 }
 
 /// A hatch or a strip just made went behind everything else ([`with`]), so every other object
@@ -3867,7 +3863,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
             let (a, b) = (pts[n - 2], pts[n - 1]);
             // The line chains on from its end.
             ed.points = vec![b];
-            with(ed, Entity::new(Kind::Line { a: pt(a), b: pt(b) }))
+            with(ed, Entity::new(Kind::Line { a: P::from_pt(a), b: P::from_pt(b) }))
         }
         Tool::Rect if n >= 2 => {
             let (a, b) = (pts[0], pts[1]);
@@ -3875,7 +3871,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
             with(
                 ed,
                 Entity::new(Kind::Polyline {
-                    pts: vec![pt(a), pt(Pt::new(b.x, a.y)), pt(b), pt(Pt::new(a.x, b.y))],
+                    pts: vec![P::from_pt(a), P::from_pt(Pt::new(b.x, a.y)), P::from_pt(b), P::from_pt(Pt::new(a.x, b.y))],
                     bulges: Vec::new(),
                     closed: true,
                 }),
@@ -3885,7 +3881,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
             let made = tangent_line(&ed.drawing, pts[0], pts[1]);
             done(ed);
             match made {
-                Ok((a, b)) => with(ed, Entity::new(Kind::Line { a: pt(a), b: pt(b) })),
+                Ok((a, b)) => with(ed, Entity::new(Kind::Line { a: P::from_pt(a), b: P::from_pt(b) })),
                 Err(e) => {
                     ed.message = e.into();
                     None
@@ -3896,7 +3892,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
             Ok(None) => None,
             Ok(Some((c, r))) => {
                 done(ed);
-                with(ed, Entity::new(Kind::Circle { c: pt(c), r: Num::new(r) }))
+                with(ed, Entity::new(Kind::Circle { c: P::from_pt(c), r: Num::new(r) }))
             }
             Err(e) => {
                 done(ed);
@@ -3908,7 +3904,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
             Ok(None) => None,
             Ok(Some((c, r, start, end))) => {
                 done(ed);
-                with(ed, Entity::new(Kind::Arc { c: pt(c), r: Num::new(r), start: Num::new(start), end: Num::new(end) }))
+                with(ed, Entity::new(Kind::Arc { c: P::from_pt(c), r: Num::new(r), start: Num::new(start), end: Num::new(end) }))
             }
             Err(e) => {
                 done(ed);
@@ -3918,7 +3914,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
         },
         Tool::Point => {
             done(ed);
-            with(ed, Entity::new(Kind::Point { p: pt(p) }))
+            with(ed, Entity::new(Kind::Point { p: P::from_pt(p) }))
         }
         Tool::Dim(orient) if n >= 3 => {
             let kind = placed_dim(ed, orient, pts[0], pts[1], pts[2]);
@@ -4016,7 +4012,7 @@ fn feed(ed: &mut CadEditor, p: Pt, _text: Option<&str>) -> Option<Drawing> {
                 _ => None,
             });
             let (datum, flip, left, fill) = like.unwrap_or_default();
-            with(ed, Entity::new(Kind::Level { p: pt(p), datum, text: None, flip, left, fill }))
+            with(ed, Entity::new(Kind::Level { p: P::from_pt(p), datum, text: None, flip, left, fill }))
         }
         _ => feed_modify(ed, p, &pts),
     }
@@ -4161,7 +4157,7 @@ fn feed_modify(ed: &mut CadEditor, p: Pt, pts: &[Pt]) -> Option<Drawing> {
 /// Ends the current command: a polyline in progress is kept.
 fn finish(ed: &mut CadEditor) -> Option<Drawing> {
     if ed.tool == Tool::Polyline && ed.points.len() >= 2 {
-        let pts = ed.points.iter().map(|&p| pt(p)).collect();
+        let pts = ed.points.iter().map(|&p| P::from_pt(p)).collect();
         return with(ed, Entity::new(Kind::Polyline { pts, bulges: Vec::new(), closed: false }));
     }
     None
@@ -4172,7 +4168,7 @@ fn close_polyline(ed: &mut CadEditor) -> Option<Drawing> {
         ed.message = "A closed polyline needs three points".into();
         return None;
     }
-    let pts = ed.points.iter().map(|&p| pt(p)).collect();
+    let pts = ed.points.iter().map(|&p| P::from_pt(p)).collect();
     ed.points.clear();
     with(ed, Entity::new(Kind::Polyline { pts, bulges: Vec::new(), closed: true }))
 }
@@ -4182,7 +4178,7 @@ fn add_text(ed: &mut CadEditor, text: &str) -> Option<Drawing> {
     ed.points.clear();
     // New texts take the current text style's height (Standard: the dimension text height).
     let height = ed.drawing.new_text_height();
-    with(ed, Entity::new(Kind::Text { p: pt(p), value: text.to_string(), height, angle: 0.0, align: strix_cad::Align::Left }))
+    with(ed, Entity::new(Kind::Text { p: P::from_pt(p), value: text.to_string(), height, angle: 0.0, align: strix_cad::Align::Left }))
 }
 
 /// The drawing editor's tabs, in order: drawing and modifying (with the layers), annotations,

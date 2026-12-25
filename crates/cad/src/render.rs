@@ -364,9 +364,9 @@ impl Drawing {
         // The dimension line passes its distance beyond the farther point along the normal: the
         // paper part plus the scaled part on paper.
         let offset = offset + offset_units * k;
-        let (na, nb) = (a.x * normal.x + a.y * normal.y, b.x * normal.x + b.y * normal.y);
+        let (na, nb) = (a.dot(normal), b.dot(normal));
         let level = if offset >= 0.0 { na.max(nb) + offset } else { na.min(nb) + offset };
-        let foot = |p: Pt| p.plus(normal.scale(level - (p.x * normal.x + p.y * normal.y)));
+        let foot = |p: Pt| p.plus(normal.scale(level - p.dot(normal)));
         Some(DimFrame { a, b, fa: foot(a), fb: foot(b), dir, normal, side: if offset >= 0.0 { 1.0 } else { -1.0 } })
     }
 
@@ -675,6 +675,11 @@ pub fn readable(deg: f64) -> (f64, bool) {
 pub const MAX_DASHES: usize = 20_000;
 
 impl Rendered {
+    /// [`Rendered::scale`], or 1 when it is not a usable (positive) scale.
+    pub fn scale_or_one(&self) -> f64 {
+        if self.scale > 0.0 { self.scale } else { 1.0 }
+    }
+
     /// The rendering as the outputs saved in the document carry it: itself, or past
     /// [`MAX_OUTPUT_POINTS`] every path of more than a few points thinned by the same share
     /// (its first and last points kept). Texts, dots and two-point strokes stay.

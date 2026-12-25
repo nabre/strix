@@ -1,7 +1,7 @@
 //! Editing helpers for the drawing editor: snap points, picking, window selection and moves that
 //! keep a coordinate's link to the calculations (`L` moved by 0.5 becomes `L + 0.5`).
 
-use crate::geom::{Pt, arc_points, bulge_points};
+use crate::geom::{Pt, arc_points, bulge_points, seg_dist};
 use crate::kernel::{Curve, curves, intersect};
 use crate::model::{Drawing, Entity, Kind, Num, Orient, P};
 
@@ -227,13 +227,13 @@ impl Drawing {
             let Some(f) = self.dim_frame(e, k) else { continue };
             let (a, b) = (f.fa.scale(1.0 / k), f.fb.scale(1.0 / k));
             let ab = b.minus(a);
-            let l2 = ab.x * ab.x + ab.y * ab.y;
+            let l2 = ab.dot(ab);
             if !(l2.is_finite() && l2 > 0.0) {
                 continue;
             }
             out.push((a, SnapKind::DimLine));
             out.push((b, SnapKind::DimLine));
-            let t = (p.minus(a).x * ab.x + p.minus(a).y * ab.y) / l2;
+            let t = p.minus(a).dot(ab) / l2;
             let foot = a.plus(ab.scale(t));
             // Near an end, the end.
             if foot.minus(p).len() <= tol && foot.minus(a).len() > tol && foot.minus(b).len() > tol {
@@ -242,17 +242,6 @@ impl Drawing {
         }
         out
     }
-}
-
-/// Distance from `p` to the segment `a`–`b`.
-fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
-    let ab = b.minus(a);
-    let l2 = ab.x * ab.x + ab.y * ab.y;
-    if l2 == 0.0 {
-        return p.minus(a).len();
-    }
-    let t = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / l2).clamp(0.0, 1.0);
-    p.minus(a.plus(ab.scale(t))).len()
 }
 
 fn mid(a: Pt, b: Pt) -> Pt {
@@ -563,7 +552,7 @@ pub(crate) fn dim_dir(a: Pt, b: Pt, orient: Orient) -> Pt {
 /// farther measured point along the normal.
 pub fn dim_offset(d: &Drawing, a: Pt, b: Pt, orient: Orient, at: Pt) -> f64 {
     let n = dim_dir(a, b, orient).left();
-    let level = |q: Pt| q.x * n.x + q.y * n.y;
+    let level = |q: Pt| q.dot(n);
     let (na, nb, nl) = (level(a), level(b), level(at));
     // Between the two measured points' levels the line stays at the farther one (offset 0):
     // it never jumps past the pointer.
@@ -633,7 +622,7 @@ impl Drawing {
             Kind::Dim { a, b, offset, offset_units, orient, .. } => {
                 let (pa, pb) = (a.pt(), b.pt());
                 let n = dim_dir(pa, pb, *orient).left();
-                let level = |q: Pt| q.x * n.x + q.y * n.y;
+                let level = |q: Pt| q.dot(n);
                 let units = offset / paper_per_unit(self) + offset_units;
                 let at = if units >= 0.0 { level(pa).max(level(pb)) + units } else { level(pa).min(level(pb)) + units };
                 let m = mid(pa, pb);
@@ -765,8 +754,8 @@ impl Drawing {
                     // inscribed angle at p gives bulge = −(|u||v| + u·v) / (u × v) (positive
                     // counter-clockwise from a, as DXF). A point on the chord's line is no arc.
                     let (u, v) = (a.minus(to), b.minus(to));
-                    let cr = u.x * v.y - u.y * v.x;
-                    let nb = -(u.len() * v.len() + (u.x * v.x + u.y * v.y)) / cr;
+                    let cr = u.cross(v);
+                    let nb = -(u.len() * v.len() + u.dot(v)) / cr;
                     if !nb.is_finite() || !crate::kernel::bulge_bends(a, b, nb) || b.minus(a).len() <= tiny {
                         return false;
                     }
@@ -806,7 +795,7 @@ impl Drawing {
         match &mut e.kind {
             Kind::Dim { a, b, offset_units, orient, .. } => {
                 let n = dim_dir(a.pt(), b.pt(), *orient).left();
-                let level = |q: Pt| q.x * n.x + q.y * n.y;
+                let level = |q: Pt| q.dot(n);
                 // The scaled part runs from where it starts (the farther measured point) to the
                 // pointer; the annotative part keeps its value, the dimension line following.
                 let units = level(to) - level(parts.scaled[0]);
@@ -824,7 +813,7 @@ impl Drawing {
                     return false;
                 }
                 let v = to.minus(c);
-                let nr = ((v.x * full.x + v.y * full.y) / len).clamp(0.0, crate::MAX_COORD);
+                let nr = (v.dot(full) / len).clamp(0.0, crate::MAX_COORD);
                 if !nr.is_finite() || (nr <= crate::kernel::RESOLUTION && *r_paper <= 0.0) {
                     return false;
                 }
