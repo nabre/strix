@@ -347,6 +347,44 @@ pub(crate) enum Expr {
     Nary(Nary),
 }
 
+impl Expr {
+    /// The direct children of this node, in the order they are written (`from`, `to`, then
+    /// the operand of a `∑`/`∏`). A visit that has no rule for a node walks these.
+    pub(crate) fn children(&self) -> impl DoubleEndedIterator<Item = &Expr> {
+        let (fixed, list): ([Option<&Expr>; 3], &[Expr]) = match self {
+            Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => ([None, None, None], &[]),
+            Expr::Neg(a) => ([Some(a), None, None], &[]),
+            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => ([Some(a), Some(b), None], &[]),
+            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => ([None, None, None], args),
+            Expr::Nary(n) => ([n.from.as_deref(), n.to.as_deref(), Some(&n.body)], &[]),
+        };
+        fixed.into_iter().flatten().chain(list)
+    }
+
+    /// The same node with each child replaced by `f` of it, in the order of
+    /// [`Self::children`]; the first error stops it.
+    pub(crate) fn try_map_children<E>(&self, mut f: impl FnMut(&Expr) -> Result<Expr, E>) -> Result<Expr, E> {
+        let mut list = |items: &[Expr]| items.iter().map(&mut f).collect::<Result<Vec<_>, E>>();
+        Ok(match self {
+            Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => self.clone(),
+            Expr::Call(g, args) => Expr::Call(*g, list(args)?),
+            Expr::Apply(name, args) => Expr::Apply(name.clone(), list(args)?),
+            Expr::Vector(items) => Expr::Vector(list(items)?),
+            Expr::Neg(a) => Expr::Neg(Box::new(f(a)?)),
+            Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(f(a)?), Box::new(f(b)?)),
+            Expr::Index(a, b) => Expr::Index(Box::new(f(a)?), Box::new(f(b)?)),
+            Expr::Range(a, b) => Expr::Range(Box::new(f(a)?), Box::new(f(b)?)),
+            Expr::Nary(n) => Expr::Nary(Nary {
+                op: n.op,
+                var: n.var.clone(),
+                from: n.from.as_deref().map(&mut f).transpose()?.map(Box::new),
+                to: n.to.as_deref().map(&mut f).transpose()?.map(Box::new),
+                body: Box::new(f(&n.body)?),
+            }),
+        })
+    }
+}
+
 /// An n-ary sum or product.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Nary {

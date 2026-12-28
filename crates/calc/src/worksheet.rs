@@ -867,7 +867,6 @@ impl Worksheet {
                 return;
             }
             match expr {
-                Expr::Num(_) | Expr::Unit(_) => {}
                 Expr::Name(n) => {
                     let n = match n.split_once('_') {
                         Some((base, index)) if !base.is_empty() && bound.iter().any(|b| b == index) && ws.scope.get(n).is_none() => base,
@@ -877,15 +876,7 @@ impl Worksheet {
                         out.push(n.to_string());
                     }
                 }
-                Expr::Neg(e) => walk(ws, e, bound, out, depth + 1),
-                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                    walk(ws, a, bound, out, depth + 1);
-                    walk(ws, b, bound, out, depth + 1);
-                }
                 Expr::Call(f, args) if f.is_rounding() => args.iter().take(2).for_each(|a| walk(ws, a, bound, out, depth + 1)),
-                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => {
-                    args.iter().for_each(|a| walk(ws, a, bound, out, depth + 1));
-                }
                 Expr::Nary(n) => {
                     for e in [&n.from, &n.to].into_iter().flatten() {
                         walk(ws, e, bound, out, depth + 1);
@@ -901,6 +892,7 @@ impl Worksheet {
                         walk(ws, &n.body, bound, out, depth + 1);
                     }
                 }
+                _ => expr.children().for_each(|c| walk(ws, c, bound, out, depth + 1)),
             }
         }
         walk(self, expr, &mut Vec::new(), out, 0);
@@ -1351,22 +1343,10 @@ fn bound_names(expr: &Expr, out: &mut Vec<String>, depth: usize) {
     if depth > crate::MAX_DEPTH {
         return;
     }
-    match expr {
-        Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => {}
-        Expr::Neg(e) => bound_names(e, out, depth + 1),
-        Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-            bound_names(a, out, depth + 1);
-            bound_names(b, out, depth + 1);
-        }
-        Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| bound_names(a, out, depth + 1)),
-        Expr::Nary(n) => {
-            if let Some(var) = n.var.as_ref().filter(|v| !out.contains(v)) {
-                out.push(var.clone());
-            }
-            for e in [&n.from, &n.to].into_iter().flatten() {
-                bound_names(e, out, depth + 1);
-            }
-            bound_names(&n.body, out, depth + 1);
-        }
+    if let Expr::Nary(n) = expr
+        && let Some(var) = n.var.as_ref().filter(|v| !out.contains(v))
+    {
+        out.push(var.clone());
     }
+    expr.children().for_each(|c| bound_names(c, out, depth + 1));
 }
