@@ -324,15 +324,10 @@ pub(super) fn starts_with_number(tokens: &[Token]) -> bool {
     matches!(tokens.get(skip).map(|t| &t.tok), Some(Tok::Num(_) | Tok::LBracket)) || tokens.get(skip..).is_some_and(|ts| stale_matrix(ts) > 0)
 }
 
-/// True when `expr` calls a user function (one [`inline_calls`] could not open).
+/// True when `expr` calls a user function (one [`inline_calls`] could not open), also inside a
+/// `∑`/`∏`.
 pub(super) fn has_call(expr: &Expr) -> bool {
-    match expr {
-        Expr::Apply(..) => true,
-        Expr::Neg(a) => has_call(a),
-        Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => has_call(a) || has_call(b),
-        Expr::Call(_, args) | Expr::Vector(args) => args.iter().any(has_call),
-        _ => false,
-    }
+    matches!(expr, Expr::Apply(..)) || expr.children().any(has_call)
 }
 
 /// True when `expr` reads `x`.
@@ -378,4 +373,37 @@ pub(super) fn agree(a: &Value, b: &Value, opts: &Options) -> Result<(), CalcErro
         return Ok(());
     }
     Err(CalcError::NotEqual { left: format_value(a, opts), right: format_value(b, opts) })
+}
+
+#[cfg(test)]
+mod visit_tests {
+    use super::*;
+    use crate::parser::parse_env;
+
+    fn expr(text: &str) -> Expr {
+        let tokens = lex(text, false).unwrap();
+        parse_env(&tokens, text.chars().count(), &|n| matches!(n, "f" | "g"), &|_| false).unwrap()
+    }
+
+    #[test]
+    fn has_call_looks_inside_sums_and_products() {
+        assert!(has_call(&expr("1 + f(2)")));
+        assert!(has_call(&expr("1 + ∑_(i=1)^3▒g(i)")));
+        assert!(has_call(&expr("∏_(i=1)^g(2)▒i")));
+        assert!(!has_call(&expr("1 + ∑_(i=1)^3▒i^2")));
+    }
+
+    #[test]
+    fn children_come_in_written_order_and_map_back_to_the_same_node() {
+        let e = expr("∑_(i=a)^b▒c");
+        let names: Vec<&Expr> = e.children().collect();
+        assert_eq!(names, [&Expr::Name("a".into()), &Expr::Name("b".into()), &Expr::Name("c".into())]);
+        assert_eq!(e.try_map_children(|c| Ok::<_, ()>(c.clone())), Ok(e.clone()));
+        let upper = expr("[a; b]").try_map_children(|c| match c {
+            Expr::Name(n) => Ok(Expr::Name(n.to_uppercase())),
+            _ => Err(()),
+        });
+        assert_eq!(upper, Ok(expr("[A; B]")));
+        assert_eq!(expr("[a; 1]").try_map_children(|c| if let Expr::Name(_) = c { Ok(c.clone()) } else { Err(()) }), Err(()));
+    }
 }

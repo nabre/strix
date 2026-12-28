@@ -44,23 +44,14 @@ impl Worksheet {
                         out.push(n.clone());
                     }
                 }
-                Expr::Name(_) | Expr::Num(_) => {}
-                Expr::Neg(a) => stack.push(a),
-                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                    stack.push(b);
-                    stack.push(a);
-                }
                 Expr::Call(f, args) if f.is_rounding() => {
                     stack.extend(args.iter().take(2));
                     if let Some(u_expr) = args.get(2) {
                         Self::collect_unit_names(u_expr, &mut out);
                     }
                 }
-                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
-                Expr::Nary(n) => {
-                    stack.extend([&n.from, &n.to].into_iter().flatten().map(|b| &**b));
-                    stack.push(&n.body);
-                }
+                // Reversed, so the first child written is the first taken.
+                _ => stack.extend(e.children().rev()),
             }
         }
         out

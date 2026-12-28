@@ -34,16 +34,10 @@ pub(crate) fn closed_form(expr: &Expr) -> Option<Expr> {
 pub(crate) fn has_nary(expr: &Expr) -> bool {
     let mut stack = vec![expr];
     while let Some(e) = stack.pop() {
-        match e {
-            Expr::Nary(_) => return true,
-            Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => {}
-            Expr::Neg(a) => stack.push(a),
-            Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                stack.push(a);
-                stack.push(b);
-            }
-            Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => stack.extend(args.iter()),
+        if let Expr::Nary(_) = e {
+            return true;
         }
+        stack.extend(e.children());
     }
     false
 }
@@ -54,31 +48,13 @@ fn rewrite(expr: &Expr, found: &mut bool, depth: usize) -> Option<Expr> {
     if depth > MAX_DEPTH {
         return None;
     }
-    let mut go = |e: &Expr| rewrite(e, found, depth + 1);
-    Some(match expr {
-        Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => expr.clone(),
-        Expr::Neg(a) => Expr::Neg(Box::new(go(a)?)),
-        Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Index(a, b) => Expr::Index(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Range(a, b) => Expr::Range(Box::new(go(a)?), Box::new(go(b)?)),
-        Expr::Call(f, args) => Expr::Call(*f, args.iter().map(&mut go).collect::<Option<_>>()?),
-        Expr::Apply(name, args) => Expr::Apply(name.clone(), args.iter().map(&mut go).collect::<Option<_>>()?),
-        Expr::Vector(items) => Expr::Vector(items.iter().map(&mut go).collect::<Option<_>>()?),
-        Expr::Nary(n) => match binomial_theorem(n) {
-            Some(closed) => {
-                *found = true;
-                closed
-            }
-            None => {
-                let part = |e: &Option<Box<Expr>>, go: &mut dyn FnMut(&Expr) -> Option<Expr>| match e {
-                    Some(e) => go(e).map(|e| Some(Box::new(e))),
-                    None => Some(None),
-                };
-                let (from, to) = (part(&n.from, &mut go)?, part(&n.to, &mut go)?);
-                Expr::Nary(Nary { op: n.op, var: n.var.clone(), from, to, body: Box::new(go(&n.body)?) })
-            }
-        },
-    })
+    if let Expr::Nary(n) = expr
+        && let Some(closed) = binomial_theorem(n)
+    {
+        *found = true;
+        return Some(closed);
+    }
+    expr.try_map_children(|e| rewrite(e, found, depth + 1).ok_or(())).ok()
 }
 
 fn reads(expr: &Expr, name: &str) -> bool {

@@ -215,13 +215,6 @@ impl Worksheet {
                 return;
             }
             match e {
-                Expr::Num(_) | Expr::Name(_) | Expr::Unit(_) => {}
-                Expr::Neg(a) => walk(ws, a, skip, out, depth + 1),
-                Expr::Bin(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b) => {
-                    walk(ws, a, skip, out, depth + 1);
-                    walk(ws, b, skip, out, depth + 1);
-                }
-                Expr::Call(_, args) | Expr::Apply(_, args) | Expr::Vector(args) => args.iter().for_each(|a| walk(ws, a, skip, out, depth + 1)),
                 Expr::Nary(n) if matches!(n.op, '∑' | '∏') => {
                     let mut names = Vec::new();
                     ws.free_names_in(e, &mut names);
@@ -238,6 +231,7 @@ impl Worksheet {
                     }
                 }
                 Expr::Nary(n) => walk(ws, &n.body, skip, out, depth + 1),
+                _ => e.children().for_each(|c| walk(ws, c, skip, out, depth + 1)),
             }
         }
         let mut out = Vec::new();
