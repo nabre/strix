@@ -22,3 +22,6 @@ old_strix/
 
 # Rooms (stanze): local plans, task files and logs.
 .stanze/
+
+# svarog: coda dei compiti e cartelle di lavoro degli agenti
+/.svarog/
