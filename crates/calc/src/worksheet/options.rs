@@ -180,6 +180,22 @@ pub enum Count {
     Significant,
 }
 
+impl Count {
+    /// The count from its name; `None` for anything else.
+    pub fn from_name(name: &str) -> Option<Count> {
+        [Count::Auto, Count::Decimals, Count::Significant].into_iter().find(|c| c.name() == name)
+    }
+
+    /// The count's name: `auto`, `decimals` or `significant`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Count::Auto => "auto",
+            Count::Decimals => "decimals",
+            Count::Significant => "significant",
+        }
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Options {
