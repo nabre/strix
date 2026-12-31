@@ -324,10 +324,41 @@ pub(super) fn starts_with_number(tokens: &[Token]) -> bool {
     matches!(tokens.get(skip).map(|t| &t.tok), Some(Tok::Num(_) | Tok::LBracket)) || tokens.get(skip..).is_some_and(|ts| stale_matrix(ts) > 0)
 }
 
-/// True when `expr` calls a user function (one [`inline_calls`] could not open), also inside a
+/// True when `expr` calls a user function (one [`opened_calls`] could not open), also inside a
 /// `∑`/`∏`.
 pub(super) fn has_call(expr: &Expr) -> bool {
     matches!(expr, Expr::Apply(..)) || expr.children().any(has_call)
+}
+
+/// `expr` with the calls of its user functions opened into their bodies, within the node
+/// `budget` (see [`crate::system::open`]); `None` when opening would take more than the budget,
+/// or when a call sits inside a `∑`/`∏`/`∫` (of `expr` or of a body it opens), which the working
+/// and the solving leave as written.
+pub(super) fn opened_calls(expr: &Expr, scope: &Scope, budget: &mut usize) -> Option<Expr> {
+    if call_in_sum(expr, scope, false, 0, budget) {
+        return None;
+    }
+    crate::system::open(expr, scope, 0, budget).ok()
+}
+
+/// True when `expr` calls a user function inside a `∑`/`∏`/`∫` (`in_sum`: `expr` is inside
+/// one), following the bodies of the functions it calls; true too when the search takes more
+/// than `budget` nodes or nests deeper than [`crate::MAX_DEPTH`].
+fn call_in_sum(expr: &Expr, scope: &Scope, in_sum: bool, depth: usize, budget: &mut usize) -> bool {
+    let Some(left) = budget.checked_sub(1) else { return true };
+    *budget = left;
+    if depth > crate::MAX_DEPTH {
+        return true;
+    }
+    match expr {
+        Expr::Apply(name, args) => {
+            in_sum
+                || args.iter().any(|a| call_in_sum(a, scope, in_sum, depth + 1, budget))
+                || scope.function(name).is_some_and(|f| call_in_sum(&f.body, scope, false, depth + 1, budget))
+        }
+        Expr::Nary(_) => expr.children().any(|c| call_in_sum(c, scope, true, depth + 1, budget)),
+        _ => expr.children().any(|c| call_in_sum(c, scope, in_sum, depth + 1, budget)),
+    }
 }
 
 /// True when `expr` reads `x`.
