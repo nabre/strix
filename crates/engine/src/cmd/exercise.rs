@@ -88,8 +88,10 @@ mod variant_summary;
 mod variants_gen;
 mod word_blank;
 mod words;
-pub use data_cmd::{DataItem, ExerciseData, active_variant, convert_value, same_quantity};
+pub use data_cmd::{DataItem, ExerciseData, active_variant};
 use data_cmd::{UNIT_MARK, clip, data_info, read_data, set_data, set_variant, sync_data_parts, target, with_data, write_data};
+#[cfg(test)]
+use data_cmd::{convert_value, same_quantity};
 pub(crate) use data_cmd::{exercise_calc, sandbox_meta, seeds, set_exercise_calc, value_only};
 pub use delete::{covered_by_selection, delete_targets};
 pub(crate) use delete::{goes_with, refusal, taken_whole, tidy, widen_selection};

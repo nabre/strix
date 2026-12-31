@@ -172,6 +172,7 @@ impl Drawing {
     }
 
     /// The innermost insertion the entity at `i` belongs to.
+    #[cfg(test)]
     pub fn insert_of(&self, i: usize) -> Option<&Insert> {
         let e = self.entities.get(i)?;
         let path: Vec<&str> = group_path(e).collect();
