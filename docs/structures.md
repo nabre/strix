@@ -66,6 +66,10 @@ A `GraphicKind::Structure` graphic holds the JSON source (`Graphic::structure`),
 | `structure.support {node, kind?, angle?, remove?}` | one support per node: puts, changes or removes it |
 | `structure.renumber` | **Rename in Order**: the members `1`, `2`, `3`… left to right (by their middles, then bottom to top), the nodes `A`, `B`, `C`… as those members meet them (each from its left, or lower, end), nodes no member reaches last; supports, loads, a section's member and a pivot follow their names (`Structure::in_order`). The Structure Editor offers it when the names don't follow the structure (a line above the sheet with a Rename in Order button, and the sheet's context menu) |
 | `structure.load {index?, load?, remove?}` | adds, replaces or removes a load |
+| `structure.splitMember {member, at?}` | splits a member by a new node `at` from its `a` end (default: the middle): it keeps its name up to the node, a new member with the same section goes on to `b`; its loads go to the part they are on, a distributed load across the point in two pieces → `node` (`strix_structure::edit`, as the editor's Split in half) |
+| `structure.joinNodes {node, onto}` | joins a node onto another: its members, support and loads move there; a member left with both ends on one node, or doubling another, goes with its loads (as dropping a node's grip on another) |
+| `structure.joinMembers {node?, members?}` | joins the two aligned members meeting at `node` (or shared by `members`) into one, the inverse of a split; an error says why not (not two members, not aligned, a support or hinge there, different sections) → `member` |
+| `structure.reverseMember {member}` | turns a member round (`a` ⇄ `b`, hinges too), its loads staying where they are and acting the same way |
 | `structure.working {labels?}` | writes the solution after the structure as live calculations ([Working](#working)) |
 | `structure.exercise {structure?, template?, labels?, questions?}` | a new exercise on a structure ([Exercise](#exercise)) → `{exercise, group}` |
 

@@ -5,9 +5,9 @@
 
 use egui::{Pos2, Ui};
 use serde_json::json;
+use strix_structure::edit::{self, Place};
 use strix_structure::{Load, LoadAxes, Num, Structure, SupportKind};
 
-use super::edits::{self, Place};
 use super::grips::{run_load, select_connected};
 use super::{KINDS, Sel, State, Tool, View, WordApp, pick, pick_member, round, round_at, snap, ts, without};
 
@@ -120,9 +120,9 @@ fn items(ui: &mut Ui, st: &Structure, state: &State, t: &Target) -> Option<Act> 
     // Join members at `node`: offered where two members meet, disabled (with the reason) when
     // they cannot be joined.
     let join = |ui: &mut Ui, node: &str| {
-        let why = match edits::join_members(st, st, node) {
+        let why = match edit::join_members(st, st, node) {
             Ok(_) => None,
-            Err(edits::NoJoin::NotTwo) => return,
+            Err(edit::NoJoin::NotTwo) => return,
             Err(e) => Some(e.reason()),
         };
         let resp = ui.add_enabled(why.is_none(), egui::Button::new(ts("Join the members")));
@@ -230,7 +230,7 @@ fn items(ui: &mut Ui, st: &Structure, state: &State, t: &Target) -> Option<Act> 
                     item(ui, "Uniform", "", q2.is_none(), Act::Uniform(k));
                     item(ui, "Triangular", "", q2.is_some(), Act::Triangular(k));
                     item(ui, "On the whole member", "", from.value == 0.0 && to.is_none(), Act::Whole(k));
-                    if let Some((run, f, t)) = edits::on_run(st, k)
+                    if let Some((run, f, t)) = edit::on_run(st, k)
                         && run.parts.len() > 1
                     {
                         item(ui, "On all the aligned members", "", f <= 1e-9 && t >= run.len - 1e-9, Act::WholeRun(k));
@@ -265,7 +265,7 @@ fn items(ui: &mut Ui, st: &Structure, state: &State, t: &Target) -> Option<Act> 
             title(ui, fmt(ts("{n} items selected"), &[("n", &n.to_string())]));
             // Two members meeting at a node: join them there.
             if let [Sel::Member(p), Sel::Member(q)] = state.sel.as_slice()
-                && let Some(node) = edits::shared_node(st, p, q)
+                && let Some(node) = edit::shared_node(st, p, q)
             {
                 join(ui, &node);
             }
@@ -312,9 +312,6 @@ fn loads_of(st: &Structure, sel: &[Sel]) -> Vec<Sel> {
 
 /// Does `a`.
 fn apply(app: &mut WordApp, src: &Structure, st: &Structure, state: &mut State, a: Act) {
-    let set = |app: &mut WordApp, out: &Structure| {
-        serde_json::to_value(out).ok().is_some_and(|j| app.run("structure.set", json!({"structure": j})).is_ok())
-    };
     let point = |kind: &str, place: &Place| match place {
         Place::Node(id) => json!({"type": kind, "node": id, "value": 10.0}),
         Place::Member(id, at) => json!({"type": kind, "member": id, "at": round(*at), "value": 10.0}),
@@ -359,30 +356,24 @@ fn apply(app: &mut WordApp, src: &Structure, st: &Structure, state: &mut State, 
             let _ = app.run("structure.member", json!({"id": id, key: on}));
         }
         Act::SwapEnds(id) => {
-            if let Some(out) = edits::reverse_member(src, st, &id) {
-                let _ = set(app, &out);
-            }
+            let _ = app.run("structure.reverseMember", json!({"member": id}));
         }
         Act::Force(place) => new_load(app, state, point("force", &place)),
         Act::Couple(place) => new_load(app, state, point("moment", &place)),
         Act::Distributed(id) => new_load(app, state, json!({"type": "distributed", "member": id, "q1": 10.0})),
         Act::Split(id, s) => {
-            if let Some((out, node)) = edits::split_member(src, st, &id, s)
-                && set(app, &out)
+            if let Ok(r) = app.run("structure.splitMember", json!({"member": id, "at": s}))
+                && let Some(node) = r["node"].as_str()
             {
-                state.select(Sel::Node(node));
+                state.select(Sel::Node(node.to_string()));
             }
         }
         Act::Join(node) => {
-            if let Ok(out) = edits::join_members(src, st, &node) {
-                // The member that kept its name: the one now running across where the node was.
-                let kept = st.members.iter().find(|m| (m.a == node || m.b == node) && out.member(&m.id).is_some()).map(|m| m.id.clone());
-                if set(app, &out) {
-                    state.sel = kept.map(Sel::Member).into_iter().collect();
-                }
+            if let Ok(r) = app.run("structure.joinMembers", json!({"node": node})) {
+                state.sel = r["member"].as_str().filter(|m| !m.is_empty()).map(|m| Sel::Member(m.to_string())).into_iter().collect();
             }
         }
-        Act::Reverse(k) => run_load(app, k, edits::reversed(src, k)),
+        Act::Reverse(k) => run_load(app, k, edit::reversed(src, k)),
         Act::Angle(k, deg) => {
             let mut l = src.loads.get(k).cloned();
             match &mut l {
@@ -432,8 +423,8 @@ fn apply(app: &mut WordApp, src: &Structure, st: &Structure, state: &mut State, 
             run_load(app, k, l);
         }
         Act::WholeRun(k) => {
-            if let Some((run, _)) = edits::run_of(st, k) {
-                run_load(app, k, edits::respread(src, st, k, 0.0, run.len, 0.0));
+            if let Some((run, _)) = edit::run_of(st, k) {
+                run_load(app, k, edit::respread(src, st, k, 0.0, run.len, 0.0));
             }
         }
         Act::Uniform(k) => {

@@ -1,18 +1,18 @@
-//! Edits of a whole structure that the sheet's context menu and grips make in one undoable step
-//! (`structure.set`): splitting a member at a point, joining a node onto another, turning a load
-//! round, moving a load onto another node or member. Each takes the structure as written (`src`,
-//! whose numbers may be expressions) and as resolved (`st`, their values, for the geometry), and
-//! keeps an expression one where it can (`L/2` on a member split at 2 → `L/2 - 2`).
+//! Edits of a whole structure in one step: splitting a member at a point, joining a node onto
+//! another, joining two aligned members, turning a member or a load round, moving nodes or a load
+//! (`structure.splitMember`, `structure.joinNodes`, `structure.joinMembers`,
+//! `structure.reverseMember`, and the Structure Editor's menu and grips). Each takes the structure
+//! as written (`src`, whose numbers may be expressions) and as resolved (`st`, their values, for
+//! the geometry), and keeps an expression one where it can (`L/2` on a member split at 2 →
+//! `L/2 - 2`).
 
-use strix_structure::{Load, Num, Structure};
-
-use super::{round, shifted};
+use crate::{Load, Num, Structure};
 
 /// How near (in the structure's units) two points are the same.
 const EPS: f64 = 1e-9;
 
 /// The world point at `at` along member `id` from its `a` end (resolved values).
-pub(super) fn point_on(st: &Structure, id: &str, at: f64) -> Option<(f64, f64)> {
+pub fn point_on(st: &Structure, id: &str, at: f64) -> Option<(f64, f64)> {
     let m = st.member(id)?;
     let (a, b) = (st.node(&m.a)?, st.node(&m.b)?);
     let len = st.length(m).filter(|l| *l > 0.0)?;
@@ -25,7 +25,7 @@ pub(super) fn point_on(st: &Structure, id: &str, at: f64) -> Option<(f64, f64)> 
 /// loads go to the part they are on, a distributed load across the point in two pieces meeting at
 /// the value it has there. Returns the structure and the new node's name; `None` when `s` is not
 /// strictly inside the member.
-pub(super) fn split_member(src: &Structure, st: &Structure, id: &str, s: f64) -> Option<(Structure, String)> {
+pub fn split_member(src: &Structure, st: &Structure, id: &str, s: f64) -> Option<(Structure, String)> {
     let len = st.member(id).and_then(|m| st.length(m))?;
     if !(s.is_finite() && s > EPS && s < len - EPS) {
         return None;
@@ -34,7 +34,7 @@ pub(super) fn split_member(src: &Structure, st: &Structure, id: &str, s: f64) ->
     let mut out = src.clone();
     let node = out.next_node_id();
     let second = out.next_member_id();
-    out.nodes.push(strix_structure::Node { id: node.clone(), x: Num::new(round(x)), y: Num::new(round(y)), hinge: false });
+    out.nodes.push(crate::Node { id: node.clone(), x: Num::new(round(x)), y: Num::new(round(y)), hinge: false });
     let i = out.members.iter().position(|m| m.id == id)?;
     let mut tail = out.members.get(i)?.clone();
     if let Some(head) = out.members.get_mut(i) {
@@ -143,7 +143,7 @@ pub(super) fn split_member(src: &Structure, st: &Structure, id: &str, s: f64) ->
 /// loads) uses `onto`, which keeps its own support if it has one; a member left with both ends on
 /// `onto`, or doubling another between the same nodes, goes with its loads. `None` when either
 /// node is missing or they are the same.
-pub(super) fn merge_nodes(src: &Structure, from: &str, onto: &str) -> Option<Structure> {
+pub fn merge_nodes(src: &Structure, from: &str, onto: &str) -> Option<Structure> {
     if from == onto || src.node(from).is_none() || src.node(onto).is_none() {
         return None;
     }
@@ -192,7 +192,7 @@ pub(super) fn merge_nodes(src: &Structure, from: &str, onto: &str) -> Option<Str
 
 /// Why two members cannot be joined at a node (shown on the disabled menu item).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NoJoin {
+pub enum NoJoin {
     /// The node does not join exactly two members.
     NotTwo,
     /// The two members are not on one straight line.
@@ -207,7 +207,7 @@ pub(super) enum NoJoin {
 
 impl NoJoin {
     /// The reason, in English (translated by the caller).
-    pub(super) fn reason(self) -> &'static str {
+    pub fn reason(self) -> &'static str {
         match self {
             Self::NotTwo => "The node must join exactly two members",
             Self::NotAligned => "The two members are not aligned",
@@ -219,9 +219,9 @@ impl NoJoin {
 }
 
 /// The node two members `p` and `q` share, when they share exactly one.
-pub(super) fn shared_node(st: &Structure, p: &str, q: &str) -> Option<String> {
+pub fn shared_node(st: &Structure, p: &str, q: &str) -> Option<String> {
     let (p, q) = (st.member(p)?, st.member(q)?);
-    let ends = |m: &strix_structure::Member| [m.a.clone(), m.b.clone()];
+    let ends = |m: &crate::Member| [m.a.clone(), m.b.clone()];
     let common: Vec<String> = ends(p).into_iter().filter(|e| ends(q).contains(e)).collect();
     match common.as_slice() {
         [one] if p.id != q.id => Some(one.clone()),
@@ -235,8 +235,8 @@ pub(super) fn shared_node(st: &Structure, p: &str, q: &str) -> Option<String> {
 /// it (`at` kept as an expression plus the first one's length), a force or couple at the node
 /// goes onto it where the node was. A member running the other way is turned round first (its
 /// loads measured from the other end, values at that point). `Err` says why it cannot be done.
-pub(super) fn join_members(src: &Structure, st: &Structure, node: &str) -> Result<Structure, NoJoin> {
-    let at_node: Vec<&strix_structure::Member> = st.members.iter().filter(|m| m.a == node || m.b == node).collect();
+pub fn join_members(src: &Structure, st: &Structure, node: &str) -> Result<Structure, NoJoin> {
+    let at_node: Vec<&crate::Member> = st.members.iter().filter(|m| m.a == node || m.b == node).collect();
     let [p, q] = at_node.as_slice() else { return Err(NoJoin::NotTwo) };
     if p.a == p.b || q.a == q.b {
         return Err(NoJoin::NotTwo);
@@ -244,14 +244,14 @@ pub(super) fn join_members(src: &Structure, st: &Structure, node: &str) -> Resul
     if st.supports.iter().any(|s| s.node == node) {
         return Err(NoJoin::Support);
     }
-    let hinged_here = |m: &strix_structure::Member| (m.a == node && m.hinge_a) || (m.b == node && m.hinge_b);
+    let hinged_here = |m: &crate::Member| (m.a == node && m.hinge_a) || (m.b == node && m.hinge_b);
     if st.node(node).is_some_and(|n| n.hinge) || hinged_here(p) || hinged_here(q) {
         return Err(NoJoin::Hinge);
     }
     if (&p.e, &p.i, &p.area) != (&q.e, &q.i, &q.area) {
         return Err(NoJoin::Section);
     }
-    let far = |m: &strix_structure::Member| if m.a == node { m.b.clone() } else { m.a.clone() };
+    let far = |m: &crate::Member| if m.a == node { m.b.clone() } else { m.a.clone() };
     let (fp, fq) = (far(p), far(q));
     let xy = |id: &str| st.node(id).map(|n| (n.x.value, n.y.value));
     let (Some(o), Some(a), Some(b)) = (xy(node), xy(&fp), xy(&fq)) else { return Err(NoJoin::NotTwo) };
@@ -336,7 +336,7 @@ pub(super) fn join_members(src: &Structure, st: &Structure, node: &str) -> Resul
                         *q1 = Num::new(rq2.value);
                         *q2 = Some(Num::new(rq1.value));
                     }
-                    if *axes == strix_structure::LoadAxes::Local {
+                    if *axes == crate::LoadAxes::Local {
                         let mut d = ra.value + 180.0;
                         if d > 180.0 {
                             d -= 360.0;
@@ -375,7 +375,7 @@ fn st_value(t: &Num, old: &Option<Num>, on_second: bool, flip: bool, base: f64, 
 }
 
 /// `n` negated: `-n`, an expression as `-(e)`, and `-(e)` back to `e`.
-pub(super) fn negated(n: &Num) -> Num {
+fn negated(n: &Num) -> Num {
     match &n.expr {
         None => Num::new(-n.value),
         Some(e) => {
@@ -407,7 +407,7 @@ fn balanced(s: &str) -> bool {
 }
 
 /// Load `k` acting the other way: its value (and a varying load's other end) negated.
-pub(super) fn reversed(src: &Structure, k: usize) -> Option<Load> {
+pub fn reversed(src: &Structure, k: usize) -> Option<Load> {
     let mut l = src.loads.get(k)?.clone();
     match &mut l {
         Load::Force { value, .. } | Load::Moment { value, .. } => *value = negated(value),
@@ -423,14 +423,14 @@ pub(super) fn reversed(src: &Structure, k: usize) -> Option<Load> {
 
 /// Where a point load is put: at a node, or on a member at a distance from its `a` end.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Place {
+pub enum Place {
     Node(String),
     Member(String, f64),
 }
 
 /// Point load `k` (a force or a couple) moved to `place`; on its own member, its `at` keeps its
 /// expression (`L/2` → `L/2 + 0.5`). `None` for a distributed load or when it did not move.
-pub(super) fn placed(src: &Structure, st: &Structure, k: usize, place: &Place) -> Option<Load> {
+pub fn placed(src: &Structure, st: &Structure, k: usize, place: &Place) -> Option<Load> {
     let mut l = src.loads.get(k)?.clone();
     let (cur_member, cur_at) = match st.loads.get(k)? {
         Load::Force { member, at, .. } | Load::Moment { member, at, .. } => (member.clone(), at.value),
@@ -467,7 +467,7 @@ pub(super) fn placed(src: &Structure, st: &Structure, k: usize, place: &Place) -
 /// sign of `value` (a negative force's arrow points against its angle); turned to a multiple of
 /// `step` degrees when `step` is positive.
 #[cfg(test)]
-pub(super) fn force_angle(dx: f64, dy: f64, value: f64, step: f64) -> Option<f64> {
+fn force_angle(dx: f64, dy: f64, value: f64, step: f64) -> Option<f64> {
     if !(dx.is_finite() && dy.is_finite()) || dx.hypot(dy) <= EPS {
         return None;
     }
@@ -505,7 +505,7 @@ fn pieces_on(src: &Structure, st: &Structure, ids: &[&str]) -> Structure {
 
 /// The straight run of aligned members distributed load `k` lies in (resolved values), read in
 /// the load's direction, and where the load's line starts along it.
-pub(super) fn run_of(st: &Structure, k: usize) -> Option<(strix_structure::SpreadLine, f64)> {
+pub fn run_of(st: &Structure, k: usize) -> Option<(crate::SpreadLine, f64)> {
     let line = st.load_line(st.loads.get(k)?)?;
     let first = line.parts.first()?;
     let (head, then, at) = st.straight_run(&first.member, first.reversed)?;
@@ -515,7 +515,7 @@ pub(super) fn run_of(st: &Structure, k: usize) -> Option<(strix_structure::Sprea
 }
 
 /// Where distributed load `k` lies along its straight run (resolved values): from, to.
-pub(super) fn on_run(st: &Structure, k: usize) -> Option<(strix_structure::SpreadLine, f64, f64)> {
+pub fn on_run(st: &Structure, k: usize) -> Option<(crate::SpreadLine, f64, f64)> {
     let (run, at) = run_of(st, k)?;
     let Some(Load::Distributed { member, then, from, to, .. }) = st.loads.get(k) else { return None };
     let line = st.spread_line(member, then)?;
@@ -529,7 +529,7 @@ pub(super) fn on_run(st: &Structure, k: usize) -> Option<(strix_structure::Sprea
 /// stretch covers, from the first of them. Numbers written as expressions stay ones while the
 /// load keeps its way along the line; a load left on one member running against the line is
 /// measured from that member's `a` end, its two values swapped. `None` when nothing changed.
-pub(super) fn respread(src: &Structure, st: &Structure, k: usize, from: f64, to: f64, gap: f64) -> Option<Load> {
+pub fn respread(src: &Structure, st: &Structure, k: usize, from: f64, to: f64, gap: f64) -> Option<Load> {
     let (run, _) = run_of(st, k)?;
     let Some(Load::Distributed { member: rm, then: rthen, from: rf, to: rt, .. }) = st.loads.get(k) else { return None };
     let old_line = st.spread_line(rm, rthen)?;
@@ -537,7 +537,7 @@ pub(super) fn respread(src: &Structure, st: &Structure, k: usize, from: f64, to:
     let gap = gap.clamp(EPS, run.len);
     let f = from.clamp(0.0, run.len - gap);
     let t = to.clamp(f + gap, run.len);
-    let covered: Vec<&strix_structure::LinePart> = run.parts.iter().filter(|p| t.min(p.at + p.len) - f.max(p.at) > EPS).collect();
+    let covered: Vec<&crate::LinePart> = run.parts.iter().filter(|p| t.min(p.at + p.len) - f.max(p.at) > EPS).collect();
     let (first, rest) = covered.split_first()?;
     let ids: Vec<String> = covered.iter().map(|p| p.member.clone()).collect();
     let base = first.at;
@@ -559,7 +559,7 @@ pub(super) fn respread(src: &Structure, st: &Structure, k: usize, from: f64, to:
         if let Some(q) = q2.as_mut() {
             std::mem::swap(q1, q);
         }
-        if *axes == strix_structure::LoadAxes::Local {
+        if *axes == crate::LoadAxes::Local {
             let a = angle.value + 180.0;
             *angle = Num::new(round(if a > 180.0 { a - 360.0 } else { a }));
         }
@@ -590,7 +590,7 @@ pub(super) fn respread(src: &Structure, st: &Structure, k: usize, from: f64, to:
 /// `src` with member `id` turned round (`a` ⇄ `b`, `hingeA` ⇄ `hingeB`): its loads stay at the
 /// same world positions and keep the same directions (`len − at`, `q1` ⇄ `q2`, local direction
 /// turned by 180°).
-pub(super) fn reverse_member(src: &Structure, st: &Structure, id: &str) -> Option<Structure> {
+pub fn reverse_member(src: &Structure, st: &Structure, id: &str) -> Option<Structure> {
     let rm = st.member(id)?;
     let len = st.length(rm).filter(|l| *l > 0.0)?;
     let mut out = src.clone();
@@ -619,7 +619,7 @@ pub(super) fn reverse_member(src: &Structure, st: &Structure, id: &str) -> Optio
                     *q1 = Num::new(rq2.value);
                     *q2 = Some(Num::new(rq1.value));
                 }
-                if *axes == strix_structure::LoadAxes::Local {
+                if *axes == crate::LoadAxes::Local {
                     let mut d = ra.value + 180.0;
                     if d > 180.0 {
                         d -= 360.0;
@@ -635,7 +635,7 @@ pub(super) fn reverse_member(src: &Structure, st: &Structure, id: &str) -> Optio
 
 /// The nodes and members joined to `start` through members (a node, or a member's ends): the
 /// connected part of the structure it is in.
-pub(super) fn connected(st: &Structure, start: &[String]) -> (Vec<String>, Vec<String>) {
+pub fn connected(st: &Structure, start: &[String]) -> (Vec<String>, Vec<String>) {
     let mut nodes: Vec<String> = start.to_vec();
     let mut members: Vec<String> = Vec::new();
     let mut i = 0;
@@ -654,6 +654,61 @@ pub(super) fn connected(st: &Structure, start: &[String]) -> (Vec<String>, Vec<S
         i += 1;
     }
     (nodes, members)
+}
+
+/// `v` rounded to a millionth, as the editor writes numbers.
+fn round(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
+/// A number moved by `d`: an expression stays one (`L` → `L + 0.5`), a step already added to it
+/// taking the new one (`L + 0.5` → `L + 1`, back to `L` at zero).
+pub fn shifted(n: &Num, d: f64) -> Num {
+    if d == 0.0 || !d.is_finite() {
+        return n.clone();
+    }
+    let Some(e) = &n.expr else { return Num::new(round(n.value + d)) };
+    let (base, k) = split_step(e);
+    let k = round(k + d);
+    if k == 0.0 { Num::expr(base) } else { Num::expr(&format!("{base} {} {}", if k < 0.0 { "-" } else { "+" }, round(k.abs()))) }
+}
+
+/// An expression and the plain number added at its end (` + 0.5`, ` - 2`) as a move writes it:
+/// (`L`, 0.5); (the whole, 0) without one.
+fn split_step(e: &str) -> (&str, f64) {
+    for (op, sign) in [(" + ", 1.0), (" - ", -1.0)] {
+        if let Some(i) = e.rfind(op)
+            && let Ok(v) = e[i + op.len()..].trim().parse::<f64>()
+            && v.is_finite()
+            && !e[..i].trim().is_empty()
+        {
+            // Not when the other operator comes later (`L + 1 - x`): the number must end it.
+            return (e[..i].trim_end(), sign * v);
+        }
+    }
+    (e, 0.0)
+}
+
+/// `src` with nodes `ids` moved by `(dx, dy)`.
+pub fn moved(src: &Structure, ids: &[String], dx: f64, dy: f64) -> Structure {
+    let mut out = src.clone();
+    for n in out.nodes.iter_mut().filter(|n| ids.contains(&n.id)) {
+        n.x = shifted(&n.x, dx);
+        n.y = shifted(&n.y, dy);
+    }
+    out
+}
+
+/// Load `k` of `src` slid along its member from `start` to `at` (resolved values); `None` when it
+/// did not move. An `at` written as an expression stays one (`L/2` → `L/2 + 0.5`).
+pub fn slid(src: &Structure, k: usize, start: f64, at: f64) -> Option<Load> {
+    if !(at - start).is_finite() || (at - start).abs() <= 1e-9 {
+        return None;
+    }
+    let mut l = src.loads.get(k)?.clone();
+    let (Load::Force { at: current, .. } | Load::Moment { at: current, .. }) = &mut l else { return None };
+    *current = shifted(current, at - start);
+    Some(l)
 }
 
 #[cfg(test)]
@@ -1027,5 +1082,45 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Moves keep an expression one without piling up steps; a slid load keeps its `at`'s
+    /// expression and gives nothing when it did not move.
+    #[test]
+    fn moves_keep_expressions_without_piling_up_steps() {
+        let l = Num::expr("L");
+        let once = shifted(&l, 0.5);
+        assert_eq!(once.expr.as_deref(), Some("L + 0.5"));
+        let twice = shifted(&once, 0.5);
+        assert_eq!(twice.expr.as_deref(), Some("L + 1"));
+        let back = shifted(&shifted(&twice, -0.5), -0.5);
+        assert_eq!(back.expr.as_deref(), Some("L"), "back to the expression itself");
+        assert_eq!(shifted(&back, -0.25).expr.as_deref(), Some("L - 0.25"));
+        assert_eq!(shifted(&Num::expr("L - 0.25"), 1.0).expr.as_deref(), Some("L + 0.75"));
+        // A number that is not a move's step stays inside the expression.
+        assert_eq!(split_step("L/2 + 1 - x"), ("L/2 + 1 - x", 0.0));
+        assert_eq!(split_step("2 * (a + 1)"), ("2 * (a + 1)", 0.0));
+        assert_eq!(split_step("L/2 - 0.5"), ("L/2", -0.5));
+        assert_eq!(shifted(&Num::new(2.0), 0.5).value, 2.5);
+        assert_eq!(shifted(&l, f64::NAN).expr.as_deref(), Some("L"));
+        // Sliding a load along its member.
+        let st = Structure {
+            nodes: vec![crate::Node { id: "A".into(), ..Default::default() }, crate::Node { id: "B".into(), x: Num::new(6.0), ..Default::default() }],
+            members: vec![crate::Member { id: "1".into(), a: "A".into(), b: "B".into(), ..Default::default() }],
+            loads: vec![
+                Load::Force { node: None, member: Some("1".into()), at: Num::expr("L/2"), value: Num::new(10.0), angle: Num::new(-90.0) },
+                Load::Moment { node: None, member: Some("1".into()), at: Num::new(2.0), value: Num::new(5.0) },
+            ],
+            ..Structure::default()
+        };
+        assert!(slid(&st, 0, 3.0, 3.0).is_none(), "no move, no change");
+        assert!(
+            matches!(slid(&st, 0, 3.0, 3.5), Some(Load::Force { at, value, .. }) if at.expr.as_deref() == Some("L/2 + 0.5") && value.value == 10.0)
+        );
+        assert!(matches!(slid(&st, 1, 2.0, 1.5), Some(Load::Moment { at, .. }) if at.value == 1.5 && at.expr.is_none()));
+        assert!(slid(&st, 7, 0.0, 1.0).is_none());
+        let out = moved(&st, &["B".to_string()], 0.5, -1.0);
+        assert!(out.node("B").is_some_and(|b| b.x.value == 6.5 && b.y.value == -1.0));
+        assert_eq!(out.node("A"), st.node("A"));
     }
 }

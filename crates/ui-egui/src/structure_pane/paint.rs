@@ -3,7 +3,7 @@
 
 use super::{
     Align2, Color32, EraseTarget, FontId, Gesture, Load, MM, Num, PX_PER_MM, PlotAnchor, PlotPrim, Pos2, Rect, RotState, Sel, Shape, State, Stroke,
-    Structure, Tool, Ui, View, edits, gesture_rotation_state, grips, kind_label, load_shape, moved_nodes, pick, pick_erase, pick_member,
+    Structure, Tool, Ui, View, edit, gesture_rotation_state, grips, kind_label, load_shape, moved_nodes, pick, pick_erase, pick_member,
     pick_member_end, pick_node, pos2, rotate, round_at, snap, snap_member_end, step, support_rect, ts, vec2,
 };
 
@@ -311,7 +311,7 @@ fn paint_tool_ghost(painter: &egui::Painter, st: &Structure, v: View, p: Pos2, s
             } else if let Some((id, at)) = pick_member(st, v, p) {
                 let len = st.member(&id).and_then(|m| st.length(m)).unwrap_or(0.0);
                 let sat = round(round_at(at, len, state));
-                edits::point_on(st, &id, sat).map(|(wx, wy)| {
+                edit::point_on(st, &id, sat).map(|(wx, wy)| {
                     let lu = ts(st.length_unit.symbol());
                     (v.to_screen(wx, wy), format!("{} · {} = {} {lu}", crate::i18n::fmt(ts("Member {n}"), &[("n", &id)]), ts("at"), short(sat)))
                 })
