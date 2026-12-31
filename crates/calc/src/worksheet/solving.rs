@@ -1,13 +1,16 @@
 //! Solving: equations for an unknown, systems of equations, and the lines their solutions are
 //! shown in.
 
-use super::{Layout, Line, RegionKind, RegionResult, Solution, Worksheet, agree, bound_in, cancels, has_call, reads, starts_with_number, units_only};
+use super::{
+    Layout, Line, RegionKind, RegionResult, Solution, Worksheet, agree, bound_in, cancels, has_call, opened_calls, reads, starts_with_number,
+    units_only,
+};
 use crate::CalcError;
 use crate::eval::{DomainConstraint, Names, Value, eval};
 use crate::lexer::{Tok, Token, lex};
 use crate::parser::Expr;
 use crate::quantity::Quantity;
-use crate::solve::{SymbolicKind, inline_calls, isolate, isolate_steps, numeric, solve_symbolic};
+use crate::solve::{SymbolicKind, isolate, isolate_steps, numeric, solve_symbolic};
 use crate::units::constant;
 
 impl Worksheet {
@@ -498,7 +501,12 @@ impl Worksheet {
         }
         // The unknown inside a user function's call (`0 kN = T(x_1)`): the call opened into the
         // function's body, solved the same way, that equation shown as the first step.
-        let (open_l, open_r) = (inline_calls(lhs, &self.scope, 0), inline_calls(rhs, &self.scope, 0));
+        // Opened within one node budget; an equation too big to open is solved as written.
+        let mut budget = crate::system::MAX_OPENED;
+        let (open_l, open_r) = match (opened_calls(lhs, &self.scope, &mut budget), opened_calls(rhs, &self.scope, &mut budget)) {
+            (Some(l), Some(r)) => (l, r),
+            _ => (lhs.clone(), rhs.clone()),
+        };
         if (&open_l, &open_r) != (lhs, rhs) && !has_call(&open_l) && !has_call(&open_r) {
             match self.solve_for(&open_l, &open_r, x, extra) {
                 (Ok(v), solution) if !matches!(solution, Solution::Numeric) => {

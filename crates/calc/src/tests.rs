@@ -1317,6 +1317,29 @@ fn hostile_user_functions_return_errors() {
     assert!(matches!(last_error(&["a(x) = x", &f1, &f2, &f3, &f4, "e(1) ="]), CalcError::TooMuchWork));
 }
 
+/// Nested calls of a user function (`f(f(…f(x)…))`, each level four times the last) are opened
+/// within a node budget: the worksheet answers at once, with or without Show Steps, instead of
+/// building an expression that grows as 4ᴺ until memory runs out.
+#[test]
+fn nested_user_function_calls_stay_bounded() {
+    let nest = |inner: &str| format!("{}{inner}{}", "f(".repeat(14), ")".repeat(14));
+    let value = format!("y := {} =", nest("1"));
+    let equation = format!("{} = 5", nest("x"));
+    for steps in [false, true] {
+        let opts = Options { steps, ..Options::default() };
+        for statement in [&value, &equation] {
+            let start = std::time::Instant::now();
+            let results = evaluate(&["f(x) := x·x·x·x", statement], &opts);
+            assert!(start.elapsed() < std::time::Duration::from_secs(1), "{statement} (steps: {steps}) took {:?}", start.elapsed());
+            let last = results.last().unwrap();
+            assert!(last.display.is_some() || last.error.is_some(), "{statement}: {last:?}");
+        }
+        let results = evaluate(&["f(x) := x·x·x·x", &value], &opts);
+        let last = results.last().unwrap();
+        assert!(last.error.is_none() && last.display.as_deref().is_some_and(|d| d.ends_with("= 1")), "{last:?}");
+    }
+}
+
 /// User functions: wrong arity, non-finite values and bad definitions are errors.
 #[test]
 fn hostile_user_functions_arity_and_values() {

@@ -2,15 +2,14 @@
 //! is written with.
 
 use super::{
-    Count, Layout, Line, Options, RegionResult, Worksheet, agree, bound_in, bound_names, has_call, is_call, own_formula, positions, requested_unit,
-    units_only, with_unit,
+    Count, Layout, Line, Options, RegionResult, Worksheet, agree, bound_in, bound_names, has_call, is_call, opened_calls, own_formula, positions,
+    requested_unit, units_only, with_unit,
 };
 use crate::eval::{Names, Value, eval};
 use crate::format::{is_quantity, render};
 use crate::lexer::{Tok, Token};
 use crate::parser::{BinOp, Expr};
 use crate::quantity::Quantity;
-use crate::solve::inline_calls;
 use crate::units::unit;
 
 impl Worksheet {
@@ -247,7 +246,8 @@ impl Worksheet {
     /// `V_A·6 m − F_1·(6 m − 1 m)`), so the reader sees which law gives the value, then its
     /// values substituted.
     pub(super) fn working(&self, f: &Expr, skip: Option<&str>, value: &Value) -> Vec<String> {
-        let opened = inline_calls(f, &self.scope, 0);
+        let mut budget = crate::system::MAX_OPENED;
+        let opened = opened_calls(f, &self.scope, &mut budget).unwrap_or_else(|| f.clone());
         if &opened != f
             && !has_call(&opened)
             && !is_quantity(&opened)

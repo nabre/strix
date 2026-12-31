@@ -152,7 +152,7 @@ fn charge(budget: &mut usize, n: usize) -> Result<(), CalcError> {
 /// `e` with each call of a user function replaced by the function's body, its parameters by the
 /// arguments (calls nested deeper than [`MAX_OPEN_DEPTH`] stay calls). Every node built is
 /// taken from `budget` before it is built.
-fn open(e: &Expr, scope: &Scope, depth: usize, budget: &mut usize) -> Result<Expr, CalcError> {
+pub(crate) fn open(e: &Expr, scope: &Scope, depth: usize, budget: &mut usize) -> Result<Expr, CalcError> {
     charge(budget, 1)?;
     let opened = e.try_map_children(|a| open(a, scope, depth, budget))?;
     if let Expr::Apply(name, args) = &opened

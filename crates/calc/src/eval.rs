@@ -565,7 +565,7 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn eval(&mut self, expr: &Expr) -> Result<Value, CalcError> {
         if self.depth >= MAX_EVAL_DEPTH {
-            return Err(CalcError::TooDeep { limit: MAX_CALL_DEPTH });
+            return Err(CalcError::TooDeep { limit: MAX_EVAL_DEPTH });
         }
         self.depth += 1;
         let result = self.eval_node(expr);
