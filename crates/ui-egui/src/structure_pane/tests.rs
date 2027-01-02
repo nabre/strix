@@ -1,6 +1,6 @@
 //! Tests of the Structure Editor pane.
 
-use super::gesture::{grabbed, slid, split_step};
+use super::gesture::grabbed;
 use super::*;
 use egui_kittest::kittest::Queryable;
 use wordcraft_engine::Session;
@@ -10,45 +10,17 @@ fn resolved(app: &mut WordApp) -> Structure {
     serde_json::from_value(info["resolved"].clone()).unwrap()
 }
 
-/// Moves keep an expression one without piling up steps; a slid load keeps its `at`'s
-/// expression and writes nothing when it did not move; a grabbed node lands on the grid.
+/// A grabbed node lands on the grid (the moves themselves: `strix_structure::edit`).
 #[test]
-fn moves_keep_expressions_without_piling_up_steps() {
-    let l = Num::expr("L");
-    let once = shifted(&l, 0.5);
-    assert_eq!(once.expr.as_deref(), Some("L + 0.5"));
-    let twice = shifted(&once, 0.5);
-    assert_eq!(twice.expr.as_deref(), Some("L + 1"));
-    let back = shifted(&shifted(&twice, -0.5), -0.5);
-    assert_eq!(back.expr.as_deref(), Some("L"), "back to the expression itself");
-    assert_eq!(shifted(&back, -0.25).expr.as_deref(), Some("L - 0.25"));
-    assert_eq!(shifted(&Num::expr("L - 0.25"), 1.0).expr.as_deref(), Some("L + 0.75"));
-    // A number that is not a move's step stays inside the expression.
-    assert_eq!(split_step("L/2 + 1 - x"), ("L/2 + 1 - x", 0.0));
-    assert_eq!(split_step("2 * (a + 1)"), ("2 * (a + 1)", 0.0));
-    assert_eq!(split_step("L/2 - 0.5"), ("L/2", -0.5));
-    assert_eq!(shifted(&Num::new(2.0), 0.5).value, 2.5);
-    assert_eq!(shifted(&l, f64::NAN).expr.as_deref(), Some("L"));
-    // Sliding a load along its member.
+fn a_grabbed_node_lands_on_the_grid() {
     let st = Structure {
         nodes: vec![
             strix_structure::Node { id: "A".into(), ..Default::default() },
             strix_structure::Node { id: "B".into(), x: Num::new(6.0), ..Default::default() },
         ],
         members: vec![strix_structure::Member { id: "1".into(), a: "A".into(), b: "B".into(), ..Default::default() }],
-        loads: vec![
-            Load::Force { node: None, member: Some("1".into()), at: Num::expr("L/2"), value: Num::new(10.0), angle: Num::new(-90.0) },
-            Load::Moment { node: None, member: Some("1".into()), at: Num::new(2.0), value: Num::new(5.0) },
-        ],
         ..Structure::default()
     };
-    assert!(slid(&st, 0, 3.0, 3.0).is_none(), "no move, no change");
-    let lj = slid(&st, 0, 3.0, 3.5).unwrap();
-    assert_eq!(lj["at"], json!("L/2 + 0.5"), "{lj}");
-    assert_eq!(lj["value"], json!(10.0), "{lj}");
-    let lj = slid(&st, 1, 2.0, 1.5).unwrap();
-    assert_eq!(lj["at"], json!(1.5), "{lj}");
-    assert!(slid(&st, 7, 0.0, 1.0).is_none());
     // Dragging with the grid on: the node grabbed lands on it.
     let state = State::default();
     assert_eq!(step((0.0, 0.0), (0.6, 0.1), Some((0.3, 0.0)), &state), (0.7, 0.0));

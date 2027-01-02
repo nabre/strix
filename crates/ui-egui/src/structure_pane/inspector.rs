@@ -2,7 +2,7 @@
 //! forces, and the structure's own properties.
 
 use super::{
-    Color32, Load, Num, RichText, Sel, State, Structure, SupportKind, Ui, Value, WordApp, destructive, edits, json, loads_table, rotate, round,
+    Color32, Load, Num, RichText, Sel, State, Structure, SupportKind, Ui, Value, WordApp, destructive, edit, json, loads_table, rotate, round,
     short, tables, ts, vec2, without,
 };
 
@@ -243,25 +243,17 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
         // Contextual bulk actions.
         ui.horizontal_wrapped(|ui| {
             if let [Sel::Member(p), Sel::Member(q)] = state.sel.as_slice()
-                && let Some(shared) = edits::shared_node(st, p, q)
+                && let Some(shared) = edit::shared_node(st, p, q)
             {
-                let res = edits::join_members(src, st, &shared);
-                let why = res.as_ref().err().copied();
-                if why != Some(edits::NoJoin::NotTwo) {
+                let why = edit::join_members(st, st, &shared).err();
+                if why != Some(edit::NoJoin::NotTwo) {
                     let btn = ui.add_enabled(why.is_none(), egui::Button::new(ts("Join the members")));
                     if let Some(w) = why {
                         btn.on_disabled_hover_text(ts(w.reason()));
                     } else if btn.clicked()
-                        && let Ok(out) = res
-                        && let Ok(j) = serde_json::to_value(&out)
-                        && app.run("structure.set", json!({"structure": j})).is_ok()
+                        && let Ok(r) = app.run("structure.joinMembers", json!({"node": shared}))
                     {
-                        let kept = st
-                            .members
-                            .iter()
-                            .find(|m| (m.a == shared || m.b == shared) && out.member(&m.id).is_some())
-                            .map(|m| Sel::Member(m.id.clone()));
-                        state.sel = kept.into_iter().collect();
+                        state.sel = r["member"].as_str().filter(|m| !m.is_empty()).map(|m| Sel::Member(m.to_string())).into_iter().collect();
                         return;
                     }
                 }
@@ -270,7 +262,7 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
             if !load_indices.is_empty() && ui.button(ts("Reverse")).clicked() {
                 let mut out = src.clone();
                 for k in load_indices {
-                    if let Some(rev) = edits::reversed(&out, k)
+                    if let Some(rev) = edit::reversed(&out, k)
                         && let Some(slot) = out.loads.get_mut(k)
                     {
                         *slot = rev;
@@ -345,22 +337,16 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
                 ui.end_row();
             });
             // Offer Join the members directly in Node Properties when 2 members meet here.
-            match edits::join_members(src, st, &id) {
-                Ok(joined_st) => {
+            match edit::join_members(st, st, &id) {
+                Ok(_) => {
                     if ui.small_button(ts("Join the members")).clicked()
-                        && let Ok(j) = serde_json::to_value(&joined_st)
-                        && app.run("structure.set", json!({"structure": j})).is_ok()
+                        && let Ok(r) = app.run("structure.joinMembers", json!({"node": id}))
                     {
-                        let kept = st
-                            .members
-                            .iter()
-                            .find(|m| (m.a == id || m.b == id) && joined_st.member(&m.id).is_some())
-                            .map(|m| Sel::Member(m.id.clone()));
-                        state.sel = kept.into_iter().collect();
+                        state.sel = r["member"].as_str().filter(|m| !m.is_empty()).map(|m| Sel::Member(m.to_string())).into_iter().collect();
                         return;
                     }
                 }
-                Err(edits::NoJoin::NotTwo) => {}
+                Err(edit::NoJoin::NotTwo) => {}
                 Err(why) => {
                     ui.add_enabled(false, egui::Button::new(ts("Join the members")).small()).on_disabled_hover_text(ts(why.reason()));
                 }
@@ -441,19 +427,15 @@ fn selection(app: &mut WordApp, ui: &mut Ui, info: &Value, src: &Structure, st: 
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button(ts("Swap ends")).on_hover_text(ts("Reverse the member's local axis (a ↔ b), keeping loads in place")).clicked()
-                    && let Some(out) = edits::reverse_member(src, st, &id)
-                    && let Ok(j) = serde_json::to_value(&out)
-                {
-                    let _ = app.run("structure.set", json!({"structure": j}));
+                if ui.small_button(ts("Swap ends")).on_hover_text(ts("Reverse the member's local axis (a ↔ b), keeping loads in place")).clicked() {
+                    let _ = app.run("structure.reverseMember", json!({"member": id}));
                 }
                 if len > 1e-6
                     && ui.small_button(ts("Split in half")).clicked()
-                    && let Some((out, node)) = edits::split_member(src, st, &id, round(len / 2.0))
-                    && let Ok(j) = serde_json::to_value(&out)
-                    && app.run("structure.set", json!({"structure": j})).is_ok()
+                    && let Ok(r) = app.run("structure.splitMember", json!({"member": id, "at": round(len / 2.0)}))
+                    && let Some(node) = r["node"].as_str()
                 {
-                    state.select(Sel::Node(node));
+                    state.select(Sel::Node(node.to_string()));
                 }
             });
             member_forces_ui(ui, info, st, &id);

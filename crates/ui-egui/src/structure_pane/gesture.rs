@@ -2,7 +2,7 @@
 //! selecting by window, aiming a force or a support), the keys, and the edits a move makes.
 
 use super::{
-    Gesture, Load, Num, Pos2, Rect, Sel, State, Structure, SupportKind, Tool, Ui, Value, View, WordApp, along, edits, grips, hits, inside, json,
+    Gesture, Load, Num, Pos2, Rect, Sel, State, Structure, SupportKind, Tool, Ui, Value, View, WordApp, along, edit, grips, hits, inside, json,
     load_on_member, menu, pick, pick_member, pick_node, rotate, round, round_at,
 };
 
@@ -59,10 +59,10 @@ fn start_gesture(st: &Structure, v: View, state: &mut State, adding: bool, origi
             }
         }
         Tool::Force => {
-            let place = pick_node(st, v, origin).map(edits::Place::Node).or_else(|| {
+            let place = pick_node(st, v, origin).map(edit::Place::Node).or_else(|| {
                 pick_member(st, v, origin).map(|(id, at)| {
                     let len = st.member(&id).and_then(|m| st.length(m)).unwrap_or(0.0);
-                    edits::Place::Member(id, round(round_at(at, len, state)))
+                    edit::Place::Member(id, round(round_at(at, len, state)))
                 })
             });
             if let Some(place) = place {
@@ -155,9 +155,7 @@ fn finish_gesture(app: &mut WordApp, resp: &egui::Response, src: &Structure, st:
             }
         }
         Gesture::Slide { load, start, at } => {
-            if let Some(lj) = slid(src, load, start, at) {
-                let _ = app.run("structure.load", json!({"index": load, "load": lj}));
-            }
+            grips::run_load(app, load, edit::slid(src, load, start, at));
         }
         Gesture::Grip { grip, to } => {
             grips::commit(app, src, st, v, state, &grip, to, shift);
@@ -188,8 +186,8 @@ fn finish_gesture(app: &mut WordApp, resp: &egui::Response, src: &Structure, st:
             if aimed || !resp.clicked() {
                 let deg = if aimed { aimed_force_angle(st, &place, from, to, snap_rot) } else { -90.0 };
                 let load = match place {
-                    edits::Place::Node(id) => json!({"type": "force", "node": id, "value": 10.0, "angle": round(deg)}),
-                    edits::Place::Member(id, at) => json!({"type": "force", "member": id, "at": round(at), "value": 10.0, "angle": round(deg)}),
+                    edit::Place::Node(id) => json!({"type": "force", "node": id, "value": 10.0, "angle": round(deg)}),
+                    edit::Place::Member(id, at) => json!({"type": "force", "member": id, "at": round(at), "value": 10.0, "angle": round(deg)}),
                 };
                 let idx = st.loads.len();
                 if app.run("structure.load", json!({"load": load})).is_ok() {
@@ -211,15 +209,15 @@ fn finish_gesture(app: &mut WordApp, resp: &egui::Response, src: &Structure, st:
 
 /// The stored angle of a new force at `place` aimed by dragging from `from` to `to`, snapped like
 /// the protractor.
-fn aimed_force_angle(st: &Structure, place: &edits::Place, from: Pos2, to: Pos2, snap_rot: bool) -> f64 {
+fn aimed_force_angle(st: &Structure, place: &edit::Place, from: Pos2, to: Pos2, snap_rot: bool) -> f64 {
     let raw = rotate::screen_angle(from, to).unwrap_or(-90.0);
     let mut temp = st.clone();
     let idx = temp.loads.len();
     temp.loads.push(match place {
-        edits::Place::Node(id) => {
+        edit::Place::Node(id) => {
             Load::Force { node: Some(id.clone()), member: None, at: Num::default(), value: Num::new(10.0), angle: Num::new(raw) }
         }
-        edits::Place::Member(id, at) => {
+        edit::Place::Member(id, at) => {
             Load::Force { node: None, member: Some(id.clone()), at: Num::new(*at), value: Num::new(10.0), angle: Num::new(raw) }
         }
     });
@@ -259,10 +257,10 @@ pub(super) fn gesture_rotation_state(st: &Structure, v: View, state: &State, shi
             let mut out = st.clone();
             let idx = out.loads.len();
             out.loads.push(match place {
-                edits::Place::Node(id) => {
+                edit::Place::Node(id) => {
                     Load::Force { node: Some(id.clone()), member: None, at: Num::default(), value: Num::new(10.0), angle: Num::new(-90.0) }
                 }
-                edits::Place::Member(id, at) => {
+                edit::Place::Member(id, at) => {
                     Load::Force { node: None, member: Some(id.clone()), at: Num::new(*at), value: Num::new(10.0), angle: Num::new(-90.0) }
                 }
             });
@@ -374,9 +372,7 @@ pub(super) fn keys(app: &mut WordApp, ui: &Ui, resp: &egui::Response, src: &Stru
                 let len = st.member(&m_id).and_then(|m| st.length(m)).unwrap_or(0.0);
                 let step_s = (arrows.0 + arrows.1) * g * k;
                 let new_at = (cur_at + step_s).clamp(0.0, len);
-                if let Some(lj) = slid(src, idx, cur_at, new_at) {
-                    let _ = app.run("structure.load", json!({"index": idx, "load": lj}));
-                }
+                grips::run_load(app, idx, edit::slid(src, idx, cur_at, new_at));
             }
         }
     }
@@ -414,24 +410,6 @@ pub(super) fn grabbed(st: &Structure, hit: &Sel, w: (f64, f64)) -> Option<(f64, 
     }
 }
 
-/// Load `k` of `src` slid along its member from `start` to `at` (resolved values), as
-/// `structure.load` takes it; `None` when it did not move. An `at` written as an expression stays
-/// one (`L/2` → `L/2 + 0.5`).
-pub(super) fn slid(src: &Structure, k: usize, start: f64, at: f64) -> Option<Value> {
-    if !(at - start).is_finite() || (at - start).abs() <= 1e-9 {
-        return None;
-    }
-    let l = src.loads.get(k)?;
-    let (Load::Force { at: current, .. } | Load::Moment { at: current, .. }) = l else { return None };
-    let new = shifted(current, at - start);
-    let mut lj = serde_json::to_value(l).ok()?;
-    if !lj.is_object() {
-        return None;
-    }
-    lj["at"] = serde_json::to_value(new).ok()?;
-    Some(lj)
-}
-
 /// The nodes a move takes: those selected and the ends of the selected members.
 pub(super) fn moved_nodes(st: &Structure, sel: &[Sel]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
@@ -455,43 +433,9 @@ pub(super) fn moved_nodes(st: &Structure, sel: &[Sel]) -> Vec<String> {
     ids
 }
 
-/// A number moved by `d`: an expression stays one (`L` → `L + 0.5`).
-/// A number moved by `d`: an expression stays one (`L` → `L + 0.5`), a step already added to it
-/// taking the new one (`L + 0.5` → `L + 1`, back to `L` at zero).
-pub(super) fn shifted(n: &Num, d: f64) -> Num {
-    if d == 0.0 || !d.is_finite() {
-        return n.clone();
-    }
-    let Some(e) = &n.expr else { return Num::new(round(n.value + d)) };
-    let (base, k) = split_step(e);
-    let k = round(k + d);
-    if k == 0.0 { Num::expr(base) } else { Num::expr(&format!("{base} {} {}", if k < 0.0 { "-" } else { "+" }, round(k.abs()))) }
-}
-
-/// An expression and the plain number added at its end (` + 0.5`, ` - 2`) as a move writes it:
-/// (`L`, 0.5); (the whole, 0) without one.
-pub(super) fn split_step(e: &str) -> (&str, f64) {
-    for (op, sign) in [(" + ", 1.0), (" - ", -1.0)] {
-        if let Some(i) = e.rfind(op)
-            && let Ok(v) = e[i + op.len()..].trim().parse::<f64>()
-            && v.is_finite()
-            && !e[..i].trim().is_empty()
-        {
-            // Not when the other operator comes later (`L + 1 - x`): the number must end it.
-            return (e[..i].trim_end(), sign * v);
-        }
-    }
-    (e, 0.0)
-}
-
-/// `src` with nodes `ids` moved by `(dx, dy)`, as `structure.set` takes it.
+/// `src` with nodes `ids` moved by `(dx, dy)` ([`edit::moved`]), as `structure.set` takes it.
 pub(super) fn moved(src: &Structure, ids: &[String], dx: f64, dy: f64) -> Value {
-    let mut out = src.clone();
-    for n in out.nodes.iter_mut().filter(|n| ids.contains(&n.id)) {
-        n.x = shifted(&n.x, dx);
-        n.y = shifted(&n.y, dy);
-    }
-    serde_json::to_value(&out).unwrap_or(Value::Null)
+    serde_json::to_value(edit::moved(src, ids, dx, dy)).unwrap_or(Value::Null)
 }
 
 /// `src` without the selection: a node goes with its members, support and loads, a member with
