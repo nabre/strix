@@ -2,8 +2,8 @@
 //! forces, and the structure's own properties.
 
 use super::{
-    Color32, Load, Num, RichText, Sel, State, Structure, SupportKind, Ui, Value, WordApp, destructive, edit, json, loads_table, rotate, round,
-    short, tables, ts, vec2, without,
+    Color32, Load, Num, RichText, Sel, State, Structure, SupportKind, Ui, Value, WordApp, destructive, edit, json, loads_table, rotate, round, short,
+    tables, ts, vec2, without,
 };
 
 /// A number's text as shown in a box: its expression, or its value.
