@@ -8,11 +8,10 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use strix_plot::{PlotAnchor, PlotPrim};
-use strix_structure::{Load, Num, Structure, SupportKind};
+use strix_structure::{Load, Num, Structure, SupportKind, edit};
 
 use crate::{WordApp, theme::Tokens};
 
-mod edits;
 mod gesture;
 mod grips;
 mod inspector;
@@ -24,7 +23,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-use gesture::{RotState, drag, gesture_rotation_state, keys, moved, moved_nodes, shifted, step, without};
+use gesture::{RotState, drag, gesture_rotation_state, keys, moved, moved_nodes, step, without};
 use inspector::{KINDS, edit_box, inspector, kind_label, load_title, num_json, num_text, prop_label, props, rescale, section, unit_or_resolved};
 pub(crate) use inspector::{MAX_GRID, MIN_GRID, named_box};
 use paint::{paint_sheet, round, short};
@@ -176,7 +175,7 @@ enum Gesture {
     /// Rotating a vector or support on the protractor (`Tool::Rotate`).
     Rotate { target: rotate::RotTarget, grab_deg: f64, start_vis: f64, to: Pos2, moved: bool },
     /// Placing a force with `Tool::Force` and dragging to aim its inclination.
-    AimForce { place: edits::Place, from: Pos2, to: Pos2 },
+    AimForce { place: edit::Place, from: Pos2, to: Pos2 },
     /// Placing a support with `Tool::Support` and dragging to orient its angle.
     AimSupport { node: String, kind: SupportKind, from: Pos2, to: Pos2 },
 }
